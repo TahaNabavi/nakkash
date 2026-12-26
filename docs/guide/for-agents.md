@@ -16,6 +16,19 @@ nakkash skill install --to project
 
 ```text
 created .agents/skills/nakkash/SKILL.md
+created .agents/skills/nakkash-film/SKILL.md
+created .agents/skills/nakkash-film/LICENSE.txt
+created .agents/skills/nakkash-film/cuts/advancing-matte.json
+created .agents/skills/nakkash-film/cuts/focus.json
+created .agents/skills/nakkash-film/cuts/light-on-contact.json
+created .agents/skills/nakkash-film/cuts/moving-bands.json
+created .agents/skills/nakkash-film/cuts/open-a-seam.json
+created .agents/skills/nakkash-film/cuts/passing-pictures.json
+created .agents/skills/nakkash-film/cuts/resolution-cut.json
+created .agents/skills/nakkash-film/cuts/shape-transfer.json
+created .agents/skills/nakkash-film/references/argument.md
+created .agents/skills/nakkash-film/references/cuts.md
+created .agents/skills/nakkash-film/references/review.md
 created .agents/skills/nakkash-template/SKILL.md
 ```
 
@@ -29,7 +42,7 @@ created .agents/skills/nakkash-template/SKILL.md
 
 For a team on more than one agent, install into each folder: run the command once per `--to`.
 
-`nakkash` writes a scene from a brief ([Writing a video from scratch](from-scratch.md)); `nakkash-template` fills a template without reading it ([Filling a template](fill-a-template.md)). Name one to install only it: `nakkash skill install nakkash --to project`. `--dry-run` prints what would be written and writes nothing. A file that is already there and differs, such as a skill you edited, is never written over: the install stops before writing anything, exits 2 and names the file, and `--force` replaces it. Run the command again after updating nakkash, so the skill matches the binary.
+`nakkash` writes a scene from a brief ([Writing a video from scratch](from-scratch.md)); `nakkash-film` directs a launch film, a product video or an explainer from an open brief, with eight cuts to build on ([skill](../../skills/nakkash-film/SKILL.md)); `nakkash-template` fills a template without reading it ([Filling a template](fill-a-template.md)). Name one to install only it: `nakkash skill install nakkash --to project`. `--dry-run` prints what would be written and writes nothing. A file that is already there and differs, such as a skill you edited, is never written over: the install stops before writing anything, exits 2 and names the file, and `--force` replaces it. Run the command again after updating nakkash, so the skill matches the binary.
 
 ## TypeScript SDK (`@nakkash/sdk`)
 
