@@ -203,6 +203,7 @@ A character style's kerning (`kerning` in the document's style: metrics, optical
 |---|---|---|
 | N1. Without kerning, each character advances by its own width: the font's kerning pairs are not applied. | The corpus's one text without kerning, m604's `mixkit.co` (6 character styles in one text), stores a line 231.45 px wide. Set with the font's kerning it is 230.80 px, without it 231.45 px, its start within 0.01 px. | 1 text |
 | N2. Optical kerning is not the font's kerning scaled: it respaces each pair by itself. | Set with the font's kerning, the lines of the texts that hold optical kerning store widths 0.95 to 1.01 times ours, a different factor on each line of one text: m713 0.956 to 1.004 (median 0.971), m714 0.951 to 1.000, m715 0.947 to 1.000, m716 0.964 to 1.009. No line of m713 to m716 falls within 0.25 px. | 84 character styles in 11 samples |
+| N3. Under the font's kerning a paragraph's last character is kerned with the break after it, whose glyph is the space's: the stored width holds the font's kern of that character and a space ([D435](decisions/D435-a-paragraph-ends-kerned-with-its-break.md)). | 17 stored lines end in a character their font kerns with a space (12 samples). Without that kern none is within a thousandth of an em of its stored width; with it 16 are (11 samples, 7 fonts). The seventeenth, in m556, is in a release of its font we do not have. | 17 lines, 2026-12-27 |
 
 Optical kerning therefore stays reported, now as `optical kerning (the font's kerning pairs are kept)`, and is set with the font's kerning, as before. A kerning the reader does not know is reported as `a kerning the scene does not have (the font's is kept)`; the corpus holds none. Over all frames, m604 and the 9 scored samples with optical kerning (m565, m595, m596, m647, m713, m714, m715, m716, m769) draw the same to the fourth decimal: `mixkit.co` moves by under 1 px.
 
@@ -445,6 +446,22 @@ Other things we take without evidence:
 - **The modes no sample uses** blend as compositing inside an effect describes them ([scene format](scene-format.md#shapes-masks-effects-and-compositions)).
 - **The colour's alpha** changes nothing ([C1](#colours)); the opacity is the solid's.
 - **m591** puts a black solid composite on the adjustment layers of six transitions whose photo placeholders the reference fills with photos the project does not have. With nothing in the placeholders, the black now covers what showed through them: 0.1071 → 0.1662 over all frames, on a sample excluded from the score for those photos.
+
+## Speed along a motion path
+
+A point's keys hold one ease along its motion path: a speed in px a second and an influence, the share of the span its handle reaches over. The import cuts the reach to the path ([D436](decisions/D436-an-imported-point-does-not-leave-its-path.md)). Measured by hand; the sweep does not check it.
+
+| Belief | Evidence | Held, 2026-12-27 |
+|---|---|---|
+| SP1. A handle whose speed over its reach would cover more than the whole path is shortened, keeping its speed, until it covers just the path. | m544, frame 5 (2.002 s): four panels move 1,093 px, leaving at rest with an influence of 54 % and arriving at 5,634 px a second with one of 100 %. Three take 0.367 s and are 0.364, 0.636 and 0.909 through; one takes 0.267 s and is 0.750 through. The shares of the way their edges show, and what the rule gives: 0.0302 and 0.0301, 0.3142 and 0.3142, 0.8269 and 0.8268, 0.6388 and 0.6388. With the whole reach: -0.180, 0.307, 0.828 and 0.647. No single shorter influence fits both durations. | 4 moves in m544 |
+
+## Grid lines
+
+Grid (`ADBE Grid`) draws lines around the cells its Anchor and Corner span. The import writes them as the original draws them, so `border` in a scene is the lines' width. Measured by hand against the references; the sweep does not check it.
+
+| Belief | Evidence | Held, 2026-12-27 |
+|---|---|---|
+| GR1. A line is 1 px thinner than Border says, about the middle of the px its point names: a line at `c` with a border of `b` covers the px whose index is less than `b / 2` from `c`, the outermost by the part that is left. | m788, border 12, lines at rows 192, 384 and 576: over four frames each covers 11 rows, 187 to 197, 379 to 389 and 571 to 581, and sums to 10.8 rows of full strength. m750 and m751, border 2 every 2 px, read as a displacement map: every other row moves one way and the rest the other, all the way, where lines of 2 px would cover every row and lines of 1 px about the edge between two rows would half cover both. | 3 samples |
 
 ## Generator blending modes
 
@@ -955,11 +972,12 @@ The mask-stroke effect stores `-0000` (layer input), `-0001` (Path mask referenc
 
 ## Optical kerning
 
-Projects store optical kerning as the character style's kerning type and leave the composed line's width in the layout cache, with no per-character advances. Each optically kerned line's width, less its glyph advances and its tracking after every character, is the sum of its pairs' kerns.
+Projects store optical kerning as the character style's kerning type and leave the composed line's width in the layout cache. Each optically kerned line's width, less its glyph advances and its tracking after every character, is the sum of its pairs' kerns. The cache also holds the kern of each pair (OK2), which the first reading of it missed.
 
 | Belief | Evidence | Held, 2026-12-15 |
 |---|---|---|
 | OK1. Optical kerning takes the shifted Log-Sum-Exp soft minimum (`SOFTNESS = 0.03` em) over bands where both glyphs have ink (32 bands from baseline to capital height, each capped at 0.2 em), leaves non-inked glyphs such as spaces unkerned, and moves each overlapping pair 0.5 of the way toward 0.9 × the face's gap interpolated by pair height between `oo` and `OO` ([D176](decisions/D176-optical-kerning-from-glyph-profiles.md), [D216](decisions/D216-optical-kerning-soft-minimum-and-text-layout-refinements.md)). | On the 11 optical corpus samples against the ledger, `text_worst` drops on `m565` (`13.72 -> 0.19` px), `m595` (`58.01 -> 20.44` px), `m596` (`10.38 -> 1.30` px), `m603` (`19.82 -> 5.44` px), `m713` (`22.75 -> 8.42` px), `m714` (`11.39 -> 2.57` px), `m715` (`37.67 -> 8.56` px), and `m769` (`7.69 -> 2.48` px), lowering `all content_error` across `m565` (`0.0044 -> 0.0040`), `m713` (`0.0172 -> 0.0145`, floor pass `7 -> 10`), `m714` (`0.0121 -> 0.0094`, floor pass `14 -> 18`), `m715` (`0.0184 -> 0.0131`, floor pass `9 -> 10`), `m716` (`0.0135 -> 0.0128`, floor pass `9 -> 14`), and `m769` (`0.0366 -> 0.0149`, failing `67.41% -> 23.32%`). A one-character line's width is its advance plus its tracking, so tracking follows the last character too. | measured |
+| OK2. A glyph run stores the space after each of its glyphs beyond its own advance: `/G /6` is `<< /0 [ values ] /1 [ counts ] >>`, each value holding for as many glyphs as its count, and a value's `/3` is that space in px. Under optical kerning it is the tracking plus the pair's kern, both times the size and the horizontal scale; under the font's kerning it is the tracking alone, the font's kerns being left out. The import reads the kerns from it ([D433](decisions/D433-an-import-keeps-the-optical-kerns-its-project-stores.md)). | The closing break's glyph, which no pair follows, leaves exactly 0 after the tracking is taken away on all 90 optically kerned lines of the corpus (11 samples, sizes 27 to 597 px, tracking -20 to 170), 7 of them set at a horizontal scale of 1.05. The space differs from glyph to glyph on 87 of the 90 (the other three hold one character or a lone space), and on 1 of the 1,709 lines kerned otherwise | 1,799 lines, 2026-12-27 |
 
 ## Superscript, subscript and multi-run leading
 

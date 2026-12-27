@@ -1,5 +1,8 @@
 //! Unit tests for `src/typeset.rs`.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use kurbo::Size;
 use nakkash_format::Kind;
 use proptest::prelude::*;
@@ -13,6 +16,7 @@ use crate::style::{
     AUTO_LEADING, Caps, CharacterStyle, SUBSCRIPT_SCALE, SUBSCRIPT_SHIFT, SUPERSCRIPT_SCALE,
     SUPERSCRIPT_SHIFT, Script, StyledRun,
 };
+use crate::test_support::FIXTURE;
 
 const REGULAR: &str = "InterVariable";
 const BOLD: &str = "InterVariable-Bold";
@@ -1095,6 +1099,68 @@ fn without_kerning_each_character_advances_by_its_own_width() {
         assert!(close(glyph.advance, own), "{} vs {own}", glyph.advance);
     }
     assert!(kerned.lines[0].width < apart.lines[0].width - 1.0);
+}
+
+/// The fixture closes a space up to a `T` by 30.5 thousandths of an em, and to
+/// an `n` not at all.
+#[rstest]
+#[case::kerned("nT", Kerning::Font, -30.5)]
+#[case::not_kerned("Tn", Kerning::Font, 0.0)]
+#[case::its_space_is_there("nT ", Kerning::Font, 0.0)]
+#[case::without_kerning("nT", Kerning::None, 0.0)]
+#[case::optical("nT", Kerning::Optical, 0.0)]
+fn a_paragraph_ends_kerned_with_its_break(
+    #[case] words: &str,
+    #[case] kerning: Kerning,
+    #[case] kern: f64,
+) {
+    let mut set = FontSet::builtin();
+    set.add_bytes(FIXTURE.to_vec(), "FixtureSans-Black.ttf")
+        .expect("the fixture is a font");
+    let mut setter = Typesetter::new(set);
+    let mut lay = |words: &str| {
+        let mut text = StyledText::plain(words, style("FixtureSans-Black", 200.0));
+        text.runs[0].style.kerning = kerning;
+        text.runs[0].style.horizontal_scale = 1.5;
+        for paragraph in &mut text.paragraphs {
+            paragraph.justification = Justification::Right;
+        }
+        setter.layout(&text).expect("the text lays out")
+    };
+    // A line's glyphs end, right-aligned, where its last character's
+    // advance does: past the origin by what the break is drawn in.
+    let ends = |layout: &TextLayout, line: usize| {
+        let run = layout.runs.iter().rfind(|run| run.line == line).unwrap();
+        let last = run.glyphs.last().unwrap();
+        last.x + last.advance
+    };
+    let past = -kern / 1000.0 * 200.0 * 1.5;
+    let alone = lay(words);
+    assert!(close(ends(&alone, 0), past), "{}", ends(&alone, 0));
+    // Every paragraph has its break.
+    let two = lay(&format!("{words}\n{words}"));
+    for line in 0..2 {
+        assert!(close(ends(&two, line), past), "{}", ends(&two, line));
+    }
+}
+
+#[test]
+fn a_pair_given_its_kern_is_not_measured() {
+    let mut styled = StyledText::plain("ATo", style(REGULAR, 100.0));
+    styled.runs[0].style.kerning = Kerning::Optical;
+    let measured = lay(&styled);
+    styled.runs[0].style.optical_pairs = Arc::new(BTreeMap::from([(('A', 'T'), -200.0)]));
+    let given = lay(&styled);
+    styled.runs[0].style.kerning = Kerning::None;
+    let apart = lay(&styled);
+    let advances = |layout: &TextLayout| -> Vec<f64> {
+        let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
+        glyphs.map(|g| g.advance).collect()
+    };
+    let (measured, given, apart) = (advances(&measured), advances(&given), advances(&apart));
+    // 200 thousandths of 100 px; the pair it does not name is as before.
+    assert!(close(given[0], apart[0] - 20.0), "{given:?} {apart:?}");
+    assert!(close(given[1], measured[1]), "{given:?} {measured:?}");
 }
 
 #[test]
