@@ -25,6 +25,7 @@ fn key(time: f64, value: Value, speed: f64, reach: Option<f64>) -> Keyframe {
         continuous: false,
         auto_bezier: false,
         roving: false,
+        progress: Vec::new(),
     }
 }
 
@@ -33,6 +34,30 @@ fn number(stream: &Stream, time: f64) -> f64 {
         Value::Number(n) => n,
         other => panic!("not a number: {other:?}"),
     }
+}
+
+#[test]
+fn a_path_moves_from_key_to_key() {
+    let path = |x: f64, count: usize| {
+        let vertex = Vertex {
+            point: [x, 0.0],
+            in_tangent: [0.0, -x],
+            out_tangent: [0.0, x],
+        };
+        Value::Path(Path {
+            closed: false,
+            vertices: vec![vertex; count],
+        })
+    };
+    let to = |count| {
+        Stream::Animated(vec![
+            key(0.0, path(0.0, 2), 0.0, None),
+            key(1.0, path(8.0, count), 0.0, None),
+        ])
+    };
+    assert_eq!(to(2).value_at(0.25), path(2.0, 2));
+    // With another number of vertices it steps.
+    assert_eq!(to(3).value_at(0.25), path(0.0, 2));
 }
 
 #[test]
