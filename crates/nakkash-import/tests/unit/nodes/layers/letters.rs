@@ -4,9 +4,9 @@
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::model::Layer;
+use crate::model::{Layer, LayerKind};
 use crate::nodes::layers::Lowered;
-use crate::nodes::layers::tests::{lowered, notes, top, value};
+use crate::nodes::layers::tests::{lowered, notes, stacks, top, value};
 
 /// A text that hangs from its bottom, with `inputs`, and splines that go
 /// straight from the first of two values to the second over ten frames.
@@ -87,7 +87,7 @@ fn letters_that_are_not_drawn_have_no_colour_that_moves() {
         &format!("{} Enabled1 = Input {{ Value = 0 }}", keyed("Red1", "Fade")),
         &[("Fade", 0.0, 1.0)],
     );
-    assert_eq!(value(&top(&made)[0], "ADBE Text Fill Color", 0.0), None);
+    assert_eq!(top(&made).len(), 0);
     assert_eq!(notes(&made), [""; 0]);
 }
 
@@ -113,23 +113,115 @@ fn a_text_turns_against_the_clock_about_its_centre() {
     assert_eq!(notes(&made), [""; 0]);
 }
 
+/// The layers of the composition in which `T` stands in space.
+fn in_space(made: &Lowered) -> Vec<Layer> {
+    let all = stacks(made);
+    let deep = all.iter().find(|(_, stack)| {
+        let mut layers = stack.layers.iter();
+        layers.any(|layer| layer.kind == LayerKind::Camera)
+    });
+    deep.expect("a camera").1.layers.clone()
+}
+
 #[test]
-fn a_text_that_tips_over_is_as_high_as_it_is_seen() {
+fn a_text_that_tips_over_stands_in_space() {
     let made = text(&keyed("AngleX", "Tip"), &[("Tip", 0.0, 60.0)]);
-    let layer = &top(&made)[0];
-    let at = |time: f64| numbers(layer, "ADBE Scale", time);
-    assert_eq!([at(0.0), at(1.0)], [[1.0, 1.0, 1.0], [1.0, 0.5, 1.0]]);
-    assert_eq!(
-        notes(&made),
-        ["T: how deep a text looks that turns about `AngleX` or `AngleY` (flat)"]
-    );
+    let layers = in_space(&made);
+    assert!(layers[0].switches.three_d);
+    let at = |time: f64| numbers(&layers[0], "ADBE Rotate X", time);
+    assert_eq!([at(0.0), at(1.0)], [[0.0], [-60.0]]);
+    assert_eq!(notes(&made), Vec::<String>::new());
 }
 
 #[test]
 fn letters_turn_each_about_itself() {
     let made = text(&keyed("CharacterAngleY", "Turn"), &[("Turn", -90.0, 0.0)]);
-    let layer = &top(&made)[0];
-    let at = |time: f64| numbers(layer, "ADBE Text Rotation Y", time);
+    let layers = in_space(&made);
+    let at = |time: f64| numbers(&layers[0], "ADBE Text Rotation Y", time);
     assert_eq!([at(0.0), at(1.0)], [[-90.0], [0.0]]);
-    assert_eq!(notes(&made), [""; 0]);
+    assert_eq!(notes(&made), Vec::<String>::new());
+}
+
+#[test]
+fn the_eye_comes_nearer_as_a_text_does() {
+    let made = text(
+        &format!(
+            "Perspective = Input {{ Value = 2 }}, {}",
+            keyed("CenterZ", "Near")
+        ),
+        &[("Near", -0.25, 0.0)],
+    );
+    let layers = in_space(&made);
+    // Half of a picture 200 px wide away, and half of that at the start.
+    let depth = |time: f64| {
+        let Some(Child::Group(at)) = layers[1].properties.children.first() else {
+            panic!("a transform");
+        };
+        let depth = at.properties().find(|p| p.match_name == "ADBE Position_2");
+        depth.expect("a depth").value.value_at(time)
+    };
+    assert_eq!(
+        [depth(0.0), depth(1.0)],
+        [Kept::Number(-50.0), Kept::Number(-100.0)]
+    );
+}
+
+/// A text whose words come through a follower with `inputs`.
+fn followed(inputs: &str, own: &str) -> Lowered {
+    lowered(&format!(
+        "Up = BezierSpline {{ KeyFrames = {{ [0] = {{ 0, Flags = {{ Linear = true }} }}, [10] = {{ 1 }} }} }},
+         F = StyledTextFollower {{ Inputs = {{ Text = Input {{ Value = \"Hello\" }}, {inputs} }} }},
+         T = TextPlus {{ Inputs = {{ StyledText = Input {{ SourceOp = \"F\", Source = \"StyledText\" }},
+             VerticalTopCenterBottom = Input {{ Value = 1 }}, Size = Input {{ Value = 1 }}, {own} }} }},"
+    ))
+}
+
+#[test]
+fn letters_take_turns_at_what_a_follower_does() {
+    let inputs = format!(
+        "Delay = Input {{ Value = 2 }}, Order = Input {{ Value = 1 }}, {}",
+        keyed("Opacity1", "Up")
+    );
+    // What the follower states takes the place of what the text does.
+    let made = followed(&inputs, "Opacity1 = Input { Value = 0.5 }");
+    assert_eq!(notes(&made), Vec::<String>::new());
+    let layer = &top(&made)[0];
+    assert_eq!(numbers(layer, "ADBE Text Opacity", 0.5), [50.0]);
+    assert_eq!(numbers(layer, own_text::STAGGER, 0.0), [2.0]);
+    assert_eq!(numbers(layer, own_text::TURNS, 0.0), [1.0]);
+    assert_eq!(value(layer, "ADBE Opacity", 0.0), None);
+}
+
+#[test]
+fn letters_that_take_turns_by_chance_do_so_as_everywhere() {
+    for order in [4.0, 5.0] {
+        let made = followed(
+            &format!(
+                "Delay = Input {{ Value = 2 }}, Order = Input {{ Value = {order} }},
+                 RandomSeed = Input {{ Value = 7 }}, {}",
+                keyed("Opacity1", "Up")
+            ),
+            "",
+        );
+        assert_eq!(notes(&made), Vec::<String>::new());
+        assert_eq!(numbers(&top(&made)[0], own_text::TURNS, 0.0), [order]);
+    }
+}
+
+#[test]
+fn letters_stand_about_their_feet() {
+    let made = text(
+        "CharacterSizeX = Input { Value = 1.5 }, CharacterShearX = Input { Value = -1 },
+         CharacterAngleZ = Input { Value = 30 }",
+        &[],
+    );
+    assert_eq!(notes(&made), Vec::<String>::new());
+    let layer = &top(&made)[0];
+    assert_eq!(
+        numbers(layer, "ADBE Text Scale 3D", 0.0),
+        [150.0, 100.0, 100.0]
+    );
+    // Its tops lean right, and it turns the other way than the scene does.
+    assert_eq!(numbers(layer, "ADBE Text Skew", 0.0), [45.0]);
+    assert_eq!(numbers(layer, "ADBE Text Rotation", 0.0), [-30.0]);
 }

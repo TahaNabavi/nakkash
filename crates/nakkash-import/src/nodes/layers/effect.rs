@@ -3,10 +3,10 @@
 use super::{Lowering, Picture, group_of};
 use crate::channel::{Channel, Kind};
 use crate::layered::groups;
-use crate::model::{Child, Group, Layer, Property, Stream};
+use crate::model::{Child, Color, Group, Layer, Property, Stream, Value as Kept};
 use crate::nodes::graph::Id;
 
-use super::place::number;
+use super::place::{Move, Spot, number};
 
 /// The inputs that say how a tool shows its own controls, or that change
 /// nothing where colours are kept apart from their alpha, as ours are.
@@ -18,21 +18,27 @@ const PANEL: [&str; 5] = [
     "PreDividePostMultiply",
 ];
 
+/// The model's streaks along a line, and how long they may be, in px.
+const STREAK: &str = "ADBE Motion Blur";
+const LONGEST: f64 = 1000.0;
 /// The size of a blur that is as wide as the picture.
-const WIDTH: f64 = 720.0;
+pub(super) const WIDTH: f64 = 720.0;
 /// How far a blur as wide as the picture spreads a point: the standard
 /// deviation of its Gaussian, in widths of the picture ([D389]).
 ///
 /// [D389]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D389-blurs-and-soft-edges-of-a-composition-of-nodes.md
 const SPREAD: f64 = 0.435;
-/// The standard deviation of a unit of the model's blurriness and of a mask's
-/// feather.
-const DEVIATION: f64 = 0.3;
+/// The standard deviation of a unit of the model's blurriness.
+pub(super) const DEVIATION: f64 = 0.3;
+/// That of a unit of a mask's feather ([D317]).
+///
+/// [D317]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D317-a-mask-feather-fades-over-its-whole-width.md
+pub(super) const FEATHERED: f64 = 0.37;
 /// The filters that are Gaussians, which these files' blurs are by default.
 const GAUSSIANS: [&str; 2] = ["Fast Gaussian", "Gaussian"];
 
-/// The model's blurriness, and a mask's feather, in px, for `size`: how wide
-/// a blur is in widths of the picture, which is `width` px wide.
+/// The model's blurriness, in px, for `size`: how wide a blur is in widths of
+/// the picture, which is `width` px wide.
 pub(super) fn softened(size: &Channel, width: f64) -> Channel {
     let scaled = size.scaled(width * SPREAD / DEVIATION, 0.0);
     // A size below 0 blurs nothing.
@@ -44,9 +50,11 @@ pub(super) fn softened(size: &Channel, width: f64) -> Channel {
 
 impl Lowering<'_> {
     /// The picture of `id` blurred.
+    ///
+    /// [D455]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D455-what-the-originals-own-frames-of-a-drp-settle.md
     pub(super) fn blurred(&mut self, id: Id) -> Option<Picture> {
         let picture = self.taken(id)?;
-        // Past the frame lies nothing, whatever part of it is computed.
+        // It blurs the whole frame, whatever part of it is computed.
         self.seen(id, &["ClippingMode"]);
         self.filtered(id);
         let across = self.number(id, "XBlurSize", 0.0);
@@ -77,7 +85,11 @@ impl Lowering<'_> {
                 continue;
             }
             picture = self.settled(id, picture);
-            let blur = self.blur(&softened(&size.scaled(1.0 / WIDTH, 0.0), width), along);
+            let mut blur = self.blur(&softened(&size.scaled(1.0 / WIDTH, 0.0), width), along);
+            // Past the frame lies what is on its edge ([D455]).
+            let repeats = Stream::Static(number(&[1.0]));
+            blur.children
+                .push(Property::new(format!("{BLUR}-0003"), repeats).into());
             affect(&mut picture, blur);
             if both {
                 break;
@@ -133,6 +145,50 @@ impl Lowering<'_> {
         Some(self.masked_by(id, picture))
     }
 
+    /// The picture of `id` streaked along a line: each px the mean of those
+    /// up to `Length` of the width further along `Angle`, or half of that
+    /// both ways ([D456]).
+    ///
+    /// [D456]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D456-texts-of-a-composition-of-nodes-stand-in-space.md
+    pub(super) fn streaked(&mut self, id: Id) -> Option<Picture> {
+        let way = self.fixed(id, "Type", 0.0);
+        if way != 0.0 && way != 2.0 {
+            return self.unlike(id);
+        }
+        self.unless(id, &[("Glow", 0.0)]);
+        let picture = self.taken(id)?;
+        let size = picture.size;
+        let far = self.number(id, "Length", 0.0);
+        let angle = self.fixed(id, "Angle", 0.0);
+        if far.still() == Some(0.0) {
+            return Some(picture);
+        }
+        let mut picture = self.single(id, picture);
+        let long = self.stream(&[&far.scaled(size[0], 0.0)], Kind::Numbers, |v| {
+            number(&[v[0].clamp(0.0, LONGEST)])
+        });
+        if far.keys().any(|(_, far)| far * size[0] > LONGEST)
+            || far.still().is_some_and(|far| far * size[0] > LONGEST)
+        {
+            self.note(id, format!("a streak longer than {LONGEST} px (as long)"));
+        }
+        // The model counts from up, clockwise.
+        let along = Stream::Static(number(&[90.0 - angle]));
+        let parts = [("0001", along), ("0002", long)];
+        let parts = parts.map(|(at, value)| Property::new(format!("{STREAK}-{at}"), value).into());
+        affect(&mut picture, Group::new(STREAK, parts.to_vec()));
+        if way == 0.0 {
+            // The mean of what is ahead alone is that about its middle.
+            let (up, right) = libm::sincos(angle.to_radians());
+            let middle = Spot::Sides(
+                far.scaled(-right / 2.0, 0.5),
+                far.scaled(-up / 2.0 * size[0] / size[1], 0.5),
+            );
+            picture = self.moved(id, picture, &Move::to(middle), size);
+        }
+        Some(self.masked_by(id, picture))
+    }
+
     /// Notes the filter `id` softens with where it is no Gaussian.
     pub(super) fn filtered(&mut self, id: Id) {
         self.seen(id, &["Passes"]);
@@ -161,17 +217,65 @@ impl Lowering<'_> {
         )
     }
 
+    /// The picture of `id` with its colours and its alpha as many times as
+    /// strong as it says, where that is one number for all four, at most 1.
+    pub(super) fn gained(&mut self, id: Id) -> Option<Picture> {
+        const NAMES: [&str; 4] = ["GainRed", "GainGreen", "GainBlue", "GainAlpha"];
+        let locked = self.fixed(id, "LockRGB", 0.0) != 0.0;
+        let gains = NAMES.map(|name| match locked && name != "GainAlpha" {
+            true => self.number(id, NAMES[0], 1.0),
+            false => self.number(id, name, 1.0),
+        });
+        let [red, ..] = &gains;
+        let alike = gains.iter().all(|gain| gain == red);
+        let strong = red.keys().any(|(_, gain)| gain > 1.0) || red.still() > Some(1.0);
+        if !alike || strong {
+            return self.unlike(id);
+        }
+        // Which colours are dark, middling and light changes nothing where
+        // all are treated alike.
+        self.seen(id, &["ColorRanges", "Input"]);
+        let picture = self.taken(id)?;
+        let picture = self.whole(id, picture, false);
+        let picture = self.faded(id, picture, red, "GainAlpha");
+        Some(self.masked_by(id, picture))
+    }
+
     /// The picture of `id` with its colours times the input `names[0]` plus
     /// `names[1]`.
     pub(super) fn levelled(&mut self, id: Id, names: [&str; 2]) -> Option<Picture> {
         let picture = self.taken(id)?;
         self.seen(id, &PANEL);
-        self.unless(
-            id,
-            &[("Red", 1.0), ("Green", 1.0), ("Blue", 1.0), ("Alpha", 0.0)],
-        );
+        self.unless(id, &[("Red", 1.0), ("Green", 1.0), ("Blue", 1.0)]);
         let gain = self.number(id, names[0], 1.0);
         let more = self.number(id, names[1], 0.0);
+        let toned = names[0] == "Gain" && self.is_toned(id);
+        // With its alpha it is as much more see-through.
+        let through = names[0] == "Gain"
+            && self.fixed(id, "Alpha", 0.0) != 0.0
+            && !toned
+            && more.still() == Some(0.0)
+            && gain.keys().all(|(_, gain)| gain <= 1.0)
+            && gain.still().is_none_or(|gain| gain <= 1.0);
+        if through {
+            let picture = self.whole(id, picture, false);
+            let picture = self.faded(id, picture, &gain, names[0]);
+            return Some(self.masked_by(id, picture));
+        }
+        let with_alpha = names[0] == "Gain" && self.fixed(id, "Alpha", 0.0) != 0.0;
+        if with_alpha && gain.still() == Some(1.0) && more.still() == Some(0.0) {
+            let limits =
+                [("Low", 0.0), ("High", 1.0)].map(|(name, usual)| self.number(id, name, usual));
+            let rises = matches!((limits[0].still(), limits[1].still()), (Some(low), Some(high)) if low < high);
+            if rises && self.only_limits(id) {
+                let picture = self.hardened(id, picture, limits);
+                return Some(self.masked_by(id, picture));
+            }
+        }
+        self.unless(id, &[("Alpha", 0.0)]);
+        if toned {
+            return Some(self.toned(id, picture));
+        }
         if gain.still() == Some(1.0) && more.still() == Some(0.0) {
             return Some(picture);
         }
@@ -226,8 +330,137 @@ impl Lowering<'_> {
                 ]
             }
         };
-        affect(&mut picture, level(levels));
+        affect(&mut picture, level(levels.into()));
         Some(self.masked_by(id, picture))
+    }
+
+    /// Whether a `BrightnessContrast` does more than a gain and a brightness.
+    fn is_toned(&mut self, id: Id) -> bool {
+        !self.only_limits(id) || !self.rest(id, &[("Low", 0.0), ("High", 1.0)])
+    }
+
+    /// Whether what a `BrightnessContrast` does beside its gain and its
+    /// brightness is to say what is black and what is white, at the most.
+    fn only_limits(&mut self, id: Id) -> bool {
+        const OTHERS: [(&str, f64); 4] = [
+            ("Lift", 0.0),
+            ("Gamma", 1.0),
+            ("Contrast", 0.0),
+            ("Saturation", 1.0),
+        ];
+        self.rest(id, &OTHERS)
+    }
+
+    /// Whether each of the inputs `names` stays at the value beside it.
+    fn rest(&mut self, id: Id, names: &[(&str, f64)]) -> bool {
+        names
+            .iter()
+            .all(|(name, usual)| self.number(id, name, *usual).still() == Some(*usual))
+    }
+
+    /// The picture of a `BrightnessContrast` that does more: its colours go
+    /// through a gain, a lift, a gamma, a contrast about the middle, a
+    /// brightness and a saturation, in this order, and last what `Low` and
+    /// `High` say is black and white ([D455]).
+    ///
+    /// [D455]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D455-what-the-originals-own-frames-of-a-drp-settle.md
+    fn toned(&mut self, id: Id, picture: Picture) -> Picture {
+        let mut picture = self.settled(id, picture);
+        let channel =
+            |lowering: &mut Self, name: &str, usual: f64| lowering.number(id, name, usual);
+        let gain = channel(self, "Gain", 1.0);
+        let lift = channel(self, "Lift", 0.0);
+        let gamma = channel(self, "Gamma", 1.0);
+        let contrast = channel(self, "Contrast", 0.0);
+        let more = channel(self, "Brightness", 0.0);
+        let saturation = channel(self, "Saturation", 1.0);
+        let low = channel(self, "Low", 0.0);
+        let high = channel(self, "High", 1.0);
+        let rests = |channel: &Channel, usual: f64| channel.still() == Some(usual);
+
+        let mut effects = Vec::new();
+        if !(rests(&gain, 1.0) && rests(&lift, 0.0) && rests(&gamma, 1.0)) {
+            // `lift + (1 - lift) * gain * x`, and then its root.
+            let line = |v: &[f64]| [(1.0 - v[1]) * v[0], v[1]];
+            let mut levels = self.line(&[&gain, &lift], line);
+            if !rests(&gamma, 1.0) {
+                let gamma =
+                    self.stream(&[&gamma], Kind::Numbers, |v| number(&[v[0].max(SMALLEST)]));
+                // The model takes the root before it sets the levels out.
+                if levels.iter().any(|(parameter, _)| *parameter == "0008") {
+                    effects.push(level(levels));
+                    levels = Vec::new();
+                }
+                levels.push(("0006", gamma));
+            }
+            effects.push(level(levels));
+        }
+        if !(rests(&contrast, 0.0) && rests(&more, 0.0)) {
+            // About the middle, `contrast` more or less than it is.
+            let line = |v: &[f64]| {
+                let steep = (1.0 + v[0]).max(0.0);
+                [steep, 0.5 - 0.5 * steep + v[1]]
+            };
+            let levels = self.line(&[&contrast, &more], line);
+            effects.push(level(levels));
+        }
+        if !rests(&saturation, 1.0) {
+            const TINT: &str = "ADBE Tint";
+            let grey = |level: f64| {
+                Stream::Static(Kept::Color(Color {
+                    r: level,
+                    g: level,
+                    b: level,
+                    a: 1.0,
+                }))
+            };
+            // As far from its own grey as it was, times the saturation.
+            let amount = self.stream(&[&saturation], Kind::Numbers, |v| {
+                number(&[(100.0 * (1.0 - v[0])).max(LEAST_TINT)])
+            });
+            let parameters = [("0001", grey(0.0)), ("0002", grey(1.0)), ("0003", amount)];
+            let parameters = parameters.map(|(parameter, value)| {
+                Property::new(format!("{TINT}-{parameter}"), value).into()
+            });
+            effects.push(Group::new(TINT, parameters.into()));
+        }
+        if !(rests(&low, 0.0) && rests(&high, 1.0)) {
+            let levels = [&low, &high].map(|side| self.stream(&[side], Kind::Numbers, number));
+            effects.push(self::levels(levels));
+        }
+        for effect in effects {
+            affect(&mut picture, effect);
+        }
+        self.masked_by(id, picture)
+    }
+
+    /// The levels that make `a * x + b` of `x`, where `line` gives both from
+    /// the numbers of `channels`.
+    fn line(
+        &mut self,
+        channels: &[&Channel],
+        line: impl Fn(&[f64]) -> [f64; 2],
+    ) -> Vec<(&'static str, Stream)> {
+        let still: Option<Vec<f64>> = channels.iter().map(|channel| channel.still()).collect();
+        let stays = still.is_some_and(|still| {
+            let [a, b] = line(&still);
+            b >= 0.0 && a + b <= 1.0
+        });
+        let mut stream = |of: &dyn Fn([f64; 2]) -> f64| {
+            self.stream(channels, Kind::Bent, |v| number(&[of(line(v))]))
+        };
+        // Where black and white stay between them the levels say what they
+        // become, else what becomes them.
+        match stays {
+            true => vec![
+                ("0007", stream(&|[_, b]| b)),
+                ("0008", stream(&|[a, b]| a + b)),
+            ],
+            false => vec![
+                ("0004", stream(&|[a, b]| -b / a.max(SMALLEST))),
+                ("0005", stream(&|[a, b]| (1.0 - b) / a.max(SMALLEST))),
+            ],
+        }
     }
 
     /// `picture` as one layer that blends with nothing below it, so that an
@@ -253,7 +486,7 @@ impl Lowering<'_> {
 }
 
 /// The effect that sets the levels `parameters` of all three colours.
-fn level(parameters: [(&str, Stream); 2]) -> Group {
+fn level(parameters: Vec<(&str, Stream)>) -> Group {
     let parameters = parameters
         .into_iter()
         .map(|(parameter, value)| Property::new(format!("{LEVELS}-{parameter}"), value).into());
@@ -262,7 +495,12 @@ fn level(parameters: [(&str, Stream); 2]) -> Group {
 
 /// The effect that makes `low` black and `high` white.
 pub(super) fn levels([low, high]: [Stream; 2]) -> Group {
-    level([("0004", low), ("0005", high)])
+    level(vec![("0004", low), ("0005", high)])
+}
+
+/// The effect that makes every colour black.
+pub(super) fn blackness() -> Group {
+    level(vec![("0008", Stream::Static(Kept::Number(0.0)))])
 }
 
 /// Puts `effect` after those the first layer of `picture` has.
@@ -296,6 +534,9 @@ const GRAIN_GUESSED: &str = "how strong and how fine its grain is, which no orig
                              strength as a standard deviation, a cell of 1 px, new at every frame)";
 /// The match name of the effect that blurs.
 const BLUR: &str = "ADBE Gaussian Blur 2";
+/// The least a tint may replace of the colours, per cent: what is below
+/// nothing moves them away from their grey.
+const LEAST_TINT: f64 = -300.0;
 /// The least gain that is divided by.
 const SMALLEST: f64 = 1e-3;
 

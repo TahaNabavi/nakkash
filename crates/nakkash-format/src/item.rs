@@ -269,8 +269,20 @@ pub struct Item {
 /// The orders in which the parts of a staggered text animator, or the
 /// copies of a staggered repeater, take their turns: from the first, from
 /// the last, outward from the middle, inward from both ends, or shuffled
-/// by a seed.
-pub const ORDERS: [&str; 5] = ["first", "last", "center", "edges", "random"];
+/// by a seed; or by a sequence of numbers that is always the same ([D456]):
+/// one after another drawn from those left, or each at a turn of its own,
+/// which several may share.
+///
+/// [D456]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D456-texts-of-a-composition-of-nodes-stand-in-space.md
+pub const ORDERS: [&str; 7] = [
+    "first",
+    "last",
+    "center",
+    "edges",
+    "random",
+    "drawn",
+    "scattered",
+];
 
 /// Where a character a text animator changes sits in the room its own
 /// character took (the animator's `char-align`): at its start, its middle,
@@ -939,8 +951,8 @@ pub static TINT: Registry = Registry {
         number(
             "amount",
             1.0,
-            Some((0.0, 1.0)),
-            "how much of the tint replaces the colours, 0 to 1",
+            Some((-3.0, 1.0)),
+            "how much of the tint replaces the colours, 1 all; below 0 they move away from it",
         ),
     ],
 };
@@ -5542,7 +5554,9 @@ pub static SHAPES: [ItemKind; 19] = [
                 choices: &ORDERS,
                 default: "first",
                 doc: "which copy goes first when it staggers: from the first copy, from the last, \
-                      outward from the middle, inward from both ends, or shuffled by `seed`",
+                      outward from the middle, inward from both ends, shuffled by `seed`, \
+                      `drawn` one after another in a shuffle that is always the same, or \
+                      `scattered`, each at a turn of its own that others may share",
             },
         ],
         input: None,
@@ -7709,9 +7723,9 @@ pub static EFFECTS: [ItemKind; 111] = [
             },
             SettingSpec {
                 name: "edges",
-                choices: &["transparent", "repeat"],
+                choices: &["transparent", "repeat", "mirror"],
                 default: "transparent",
-                doc: "what lies beyond the frame's edges while blurring: nothing, or the edge pixels repeated",
+                doc: "what lies beyond the frame's edges while blurring: nothing, the edge pixels repeated, or the pixels before them mirrored",
             },
             SettingSpec {
                 name: "space",
@@ -8890,7 +8904,17 @@ pub static ANIMATORS: [ItemKind; 1] = [ItemKind {
             choices: &ORDERS,
             default: "first",
             doc: "which part goes first when it staggers: in reading order, the reverse, \
-                  outward from the middle, inward from both ends, or shuffled by `seed`",
+                  outward from the middle, inward from both ends, shuffled by `seed`, \
+                  `drawn` one after another in a shuffle that is always the same, or \
+                  `scattered`, each at a turn of its own that others may share",
+        },
+        SettingSpec {
+            name: "about",
+            choices: &["own", "word", "line", "all"],
+            default: "own",
+            doc: "what a part turns, slants and scales about: what the text's `anchor-by` \
+                  says, or the middle of the foot of its word, its line or the whole text, \
+                  each of which then moves as one, after what is done to its characters",
         },
         SettingSpec {
             name: "track",
