@@ -361,7 +361,7 @@ pub enum AutoOrient {
 }
 
 /// The blend modes a layer takes, `normal` first, which is the default.
-pub const BLEND_MODES: [&str; 23] = [
+pub const BLEND_MODES: [&str; 35] = [
     "normal",
     "multiply",
     "screen",
@@ -381,6 +381,18 @@ pub const BLEND_MODES: [&str; 23] = [
     "add",
     "linear-light",
     "subtract",
+    "divide",
+    "linear-burn",
+    "vivid-light",
+    "pin-light",
+    "hard-mix",
+    "lighter-color",
+    "darker-color",
+    "lighter-luma",
+    "hue-clamped",
+    "saturation-clamped",
+    "color-clamped",
+    "luminosity-clamped",
     "stencil-alpha",
     "stencil-luma",
     "silhouette-alpha",
@@ -503,6 +515,12 @@ pub struct CompContent {
     /// over its layers, validated as any composition is. `None` when it
     /// writes none, and draws the composition every such layer shares.
     pub instance: Option<Box<Comp>>,
+    /// It is drawn where it lands, however large that is, rather than on its
+    /// own px and resampled ([D445]). Unlike a collapsed one it stays cut to
+    /// its canvas and by itself.
+    ///
+    /// [D445]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D445-a-composition-may-be-drawn-where-it-lands-and-stay-whole.md
+    pub continuous: bool,
 }
 
 /// An image layer's picture and where it goes.

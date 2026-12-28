@@ -269,8 +269,20 @@ pub struct Item {
 /// The orders in which the parts of a staggered text animator, or the
 /// copies of a staggered repeater, take their turns: from the first, from
 /// the last, outward from the middle, inward from both ends, or shuffled
-/// by a seed.
-pub const ORDERS: [&str; 5] = ["first", "last", "center", "edges", "random"];
+/// by a seed; or by a sequence of numbers that is always the same ([D456]):
+/// one after another drawn from those left, or each at a turn of its own,
+/// which several may share.
+///
+/// [D456]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D456-texts-of-a-composition-of-nodes-stand-in-space.md
+pub const ORDERS: [&str; 7] = [
+    "first",
+    "last",
+    "center",
+    "edges",
+    "random",
+    "drawn",
+    "scattered",
+];
 
 /// Where a character a text animator changes sits in the room its own
 /// character took (the animator's `char-align`): at its start, its middle,
@@ -408,6 +420,14 @@ const fn centre(doc: &'static str) -> PropertySpec {
 }
 
 const WHITE: [f64; 4] = [1.0, 1.0, 1.0, 1.0];
+
+/// Which way the outline of a rectangle, an ellipse or a star runs.
+const DIRECTION: SettingSpec = SettingSpec {
+    name: "direction",
+    choices: &["clockwise", "counterclockwise"],
+    default: "clockwise",
+    doc: "which way the outline runs from its first point, which a trim follows",
+};
 
 /// The properties of a rectangle.
 pub static RECT: Registry = Registry {
@@ -775,6 +795,16 @@ const PAINT_COMPOSITE: SettingSpec = SettingSpec {
     doc: "`below` paints under earlier paints in its group; `above` paints over them",
 };
 
+/// How a gradient mixes two stops that are not equally opaque.
+const STOP_MIX: SettingSpec = SettingSpec {
+    name: "mix",
+    choices: &["premultiplied", "straight"],
+    default: "premultiplied",
+    doc: "what mixes between stops that are not equally opaque: `premultiplied`, each colour \
+          weighs as much as it is opaque; `straight`, colour and opacity mix apart, so the colour \
+          of a clear stop shows near it",
+};
+
 /// What a stroke's wavelength counts.
 const WAVE_UNITS: SettingSpec = SettingSpec {
     name: "wave-units",
@@ -921,8 +951,8 @@ pub static TINT: Registry = Registry {
         number(
             "amount",
             1.0,
-            Some((0.0, 1.0)),
-            "how much of the tint replaces the colours, 0 to 1",
+            Some((-3.0, 1.0)),
+            "how much of the tint replaces the colours, 1 all; below 0 they move away from it",
         ),
     ],
 };
@@ -5214,6 +5244,19 @@ pub static WIGGLE_PATHS: Registry = Registry {
     ],
 };
 
+/// The properties of a bloat modifier.
+pub static BLOAT: Registry = Registry {
+    kind: "bloat",
+    rows: &[number(
+        "amount",
+        0.0,
+        None,
+        "how much of their way to the middle of the outline its points move, as its handles \
+         move as much away from it; a negative amount puckers: the points move out and the \
+         handles in",
+    )],
+};
+
 /// The properties of a twist modifier.
 pub static TWIST: Registry = Registry {
     kind: "twist",
@@ -5235,7 +5278,7 @@ pub static TWIST: Registry = Registry {
 };
 
 /// Every kind of shape item.
-pub static SHAPES: [ItemKind; 18] = [
+pub static SHAPES: [ItemKind; 19] = [
     ItemKind {
         name: "group",
         role: Role::Group,
@@ -5254,7 +5297,7 @@ pub static SHAPES: [ItemKind; 18] = [
         role: Role::Geometry,
         registry: &RECT,
         primary: Primary::Property("size"),
-        settings: &[],
+        settings: &[DIRECTION],
         input: None,
         outline: None,
         pivots: None,
@@ -5266,7 +5309,7 @@ pub static SHAPES: [ItemKind; 18] = [
         role: Role::Geometry,
         registry: &ELLIPSE,
         primary: Primary::Property("size"),
-        settings: &[],
+        settings: &[DIRECTION],
         input: None,
         outline: None,
         pivots: None,
@@ -5286,12 +5329,7 @@ pub static SHAPES: [ItemKind; 18] = [
                 doc: "`star` alternates points and inner corners; `polygon` has only corners, \
                       and leaves `inner-radius` and `inner-roundness` unused",
             },
-            SettingSpec {
-                name: "direction",
-                choices: &["clockwise", "counterclockwise"],
-                default: "clockwise",
-                doc: "which way the outline runs from its first point, which a trim follows",
-            },
+            DIRECTION,
         ],
         input: None,
         outline: None,
@@ -5304,7 +5342,13 @@ pub static SHAPES: [ItemKind; 18] = [
         role: Role::Geometry,
         registry: &PATH,
         primary: Primary::Property("path"),
-        settings: &[],
+        settings: &[SettingSpec {
+            name: "direction",
+            choices: &["forward", "reversed"],
+            default: "forward",
+            doc: "which way the outline runs, which a trim follows and a `nonzero` fill counts: \
+                  as `path` says it, or from its end back",
+        }],
         input: None,
         outline: None,
         pivots: None,
@@ -5379,6 +5423,7 @@ pub static SHAPES: [ItemKind; 18] = [
                 default: "nonzero",
                 doc: "which areas count as inside where outlines cross",
             },
+            STOP_MIX,
             PAINT_COMPOSITE,
         ],
         input: None,
@@ -5415,6 +5460,7 @@ pub static SHAPES: [ItemKind; 18] = [
             TAPER_UNITS,
             WAVE_UNITS,
             WIDTH_SPACE,
+            STOP_MIX,
             PAINT_COMPOSITE,
         ],
         input: None,
@@ -5508,7 +5554,9 @@ pub static SHAPES: [ItemKind; 18] = [
                 choices: &ORDERS,
                 default: "first",
                 doc: "which copy goes first when it staggers: from the first copy, from the last, \
-                      outward from the middle, inward from both ends, or shuffled by `seed`",
+                      outward from the middle, inward from both ends, shuffled by `seed`, \
+                      `drawn` one after another in a shuffle that is always the same, or \
+                      `scattered`, each at a turn of its own that others may share",
             },
         ],
         input: None,
@@ -5584,6 +5632,26 @@ pub static SHAPES: [ItemKind; 18] = [
         pivots: None,
         timed: true,
         doc: "subdivides and displaces outline vertices smoothly over time",
+    },
+    ItemKind {
+        name: "bloat",
+        role: Role::Modifier,
+        registry: &BLOAT,
+        primary: Primary::Property("amount"),
+        settings: &[SettingSpec {
+            name: "center",
+            choices: &["box", "mean"],
+            default: "box",
+            doc: "what the outline's middle is: `box` the middle of the box around its points, \
+                  `mean` the mean of them",
+        }],
+        input: None,
+        outline: None,
+        pivots: None,
+        timed: false,
+        doc: "swells the sides of the outlines above it, and of those in the groups above it, as \
+              their points move in, or with a negative amount puckers them, for every paint that \
+              draws them",
     },
 ];
 
@@ -7655,9 +7723,16 @@ pub static EFFECTS: [ItemKind; 111] = [
             },
             SettingSpec {
                 name: "edges",
-                choices: &["transparent", "repeat"],
+                choices: &["transparent", "repeat", "mirror"],
                 default: "transparent",
-                doc: "what lies beyond the frame's edges while blurring: nothing, or the edge pixels repeated",
+                doc: "what lies beyond the frame's edges while blurring: nothing, the edge pixels repeated, or the pixels before them mirrored",
+            },
+            SettingSpec {
+                name: "space",
+                choices: &["gamma", "linear"],
+                default: "gamma",
+                doc: "what is averaged: `gamma` the values as they are, `linear` light, decoding sRGB \
+                      first and encoding it again after",
             },
         ],
         input: None,
@@ -8829,7 +8904,17 @@ pub static ANIMATORS: [ItemKind; 1] = [ItemKind {
             choices: &ORDERS,
             default: "first",
             doc: "which part goes first when it staggers: in reading order, the reverse, \
-                  outward from the middle, inward from both ends, or shuffled by `seed`",
+                  outward from the middle, inward from both ends, shuffled by `seed`, \
+                  `drawn` one after another in a shuffle that is always the same, or \
+                  `scattered`, each at a turn of its own that others may share",
+        },
+        SettingSpec {
+            name: "about",
+            choices: &["own", "word", "line", "all"],
+            default: "own",
+            doc: "what a part turns, slants and scales about: what the text's `anchor-by` \
+                  says, or the middle of the foot of its word, its line or the whole text, \
+                  each of which then moves as one, after what is done to its characters",
         },
         SettingSpec {
             name: "track",
@@ -9678,7 +9763,7 @@ pub fn finish_kind(name: &str) -> Option<&'static ItemKind> {
 /// The properties code depends on, for the drawing and measuring of items.
 pub mod props {
     use super::{
-        ANIMATOR, BEVEL_EMBOSS, ECHO, EFFECT_COMMON, ELLIPSE, EXPAND, FILL, FILL_EFFECT,
+        ANIMATOR, BEVEL_EMBOSS, BLOAT, ECHO, EFFECT_COMMON, ELLIPSE, EXPAND, FILL, FILL_EFFECT,
         GRADIENT_FILL, GRADIENT_OVERLAY, GRADIENT_STROKE, GROUP, INNER_GLOW, INSET_SHADOW, MASK,
         OUTER_GLOW, OUTLINE, OVERLAY, PART, PATH, PIN, POSTERIZE_TIME, PUPPET, Prop, RANGE, RECT,
         REPEATER, ROUND_CORNERS, SHADOW, STAR, STARCH, STOP, STROKE, TIME_DISPLACE,
@@ -9893,6 +9978,8 @@ pub mod props {
     pub const ZIGZAG_SIZE: Prop = Prop::of(&ZIGZAG, 0);
     /// How many ridges a zigzag places along each segment.
     pub const ZIGZAG_RIDGES: Prop = Prop::of(&ZIGZAG, 1);
+    /// How much of their way to the middle a bloat moves an outline's points.
+    pub const BLOAT_AMOUNT: Prop = Prop::of(&BLOAT, 0);
     /// How far a twist turns points per 100 px from its centre, in degrees.
     pub const TWIST_ANGLE: Prop = Prop::of(&TWIST, 0);
     /// Where a twist is centred.

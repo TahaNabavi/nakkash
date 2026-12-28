@@ -5,6 +5,7 @@
 mod along;
 mod animate;
 mod audio;
+mod bloat;
 mod boolean;
 mod changes;
 pub mod characters;
@@ -58,8 +59,10 @@ pub use light::Light;
 pub use mask::mask_box;
 pub use rect::content_rects;
 pub use ride::{Ride, point_along};
-pub use shape::{ShapeDraw, bezier, outline};
+pub use shape::{KAPPA, ShapeDraw, bezier, outline};
 pub use state::{ContentState, FrameState, ItemState, NodeState};
-pub use text::{TextNode, font_ask, set as set_text, set_as_written as set_text_as_written};
+pub use text::{
+    TextNode, font_ask, set as set_text, set_as_written as set_text_as_written, turned_box,
+};
 pub use track::{INTEGRAL_PARTS, Integral, IntegralPiece, Key, KeySpec, PathSpan, Track};
 pub use walk::{Visit, Walk, address_of, walk};

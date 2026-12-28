@@ -3,6 +3,8 @@
 //! first character run sets the base style; later runs write only what
 //! differs from it.
 
+use std::collections::BTreeMap;
+
 use nakkash_format::text::style_key;
 use serde_json::{Map, Value as Json, json};
 
@@ -13,10 +15,12 @@ use super::keys::{color_json, num};
 use super::report::Fate;
 use super::slots::{Held, address};
 use crate::bake::{Sampled, Samples};
+use crate::layered::groups::OWN_TEXT;
+use crate::layered::own_text;
 use crate::model::{
-    BaselineOption, Caps, CharacterStyle, Child, ComposedLine, Group, Justification, Kerning,
-    Keyframe, LeadingType, Outlines, ParagraphStyle, Platform, Property, Stream, TextDocument,
-    TextFrame, Value,
+    BaselineOption, Caps, CharacterStyle, Child, Color, ComposedLine, GradientStops, Group,
+    Justification, Kerning, Keyframe, LeadingType, Outlines, ParagraphStyle, Platform, Property,
+    Stream, TextDocument, TextFrame, Value,
 };
 
 /// The match names of a text layer's document and its animators.
@@ -58,6 +62,7 @@ impl Walk<'_> {
             Child::Group(more) if more.match_name == MORE => {
                 self.whole_text(more, out, &place.inside(MORE));
             }
+            Child::Group(own) if own.match_name == OWN_TEXT => self.own_text(own, out),
             Child::Group(path) if path.match_name == PATH_OPTIONS => {
                 self.text_path(path, out, &place.inside(PATH_OPTIONS));
             }
@@ -141,6 +146,86 @@ impl Walk<'_> {
                         .unsupported(&at.at, format!("an `{key}` the scene does not have"));
                 }
             }
+        }
+        merge_style(out, keys);
+    }
+
+    /// What `group` has of the scene's own: how the corners of the outline
+    /// are joined, and the boxes behind the words.
+    fn own_text(&mut self, group: &Group, out: &mut Out) {
+        self.mapping.count(OWN_TEXT, Fate::Mapped);
+        let mut keys = Map::new();
+        let mut boxed = Map::new();
+        let mut gradient = Map::new();
+        let mut dashes = Vec::new();
+        let mut matrix = Vec::new();
+        for property in group.properties() {
+            self.mapping.count(&property.match_name, Fate::Mapped);
+            let code = |names: &[&'static str]| match &property.value {
+                Stream::Static(Value::Number(n)) => names.get(*n as usize).copied(),
+                _ => None,
+            };
+            let json = match &property.value {
+                Stream::Static(Value::Number(n)) => json!(num(*n)),
+                Stream::Static(Value::Vector2([x, y])) => json!([num(*x), num(*y)]),
+                Stream::Static(Value::Color(paint)) => color_json(paint),
+                Stream::Static(Value::Gradient(stops)) => stops_json(stops),
+                _ => continue,
+            };
+            match property.match_name.as_str() {
+                own_text::JOIN => {
+                    let join = json!(code(&["miter", "round", "bevel"]));
+                    if !is_default("stroke-join", &join) {
+                        keys.insert("stroke-join".into(), join);
+                    }
+                }
+                own_text::AROUND => {
+                    let around = code(&["text", "line", "word", "char"]);
+                    boxed.insert("around".into(), json!(around));
+                }
+                own_text::GRADIENT_AROUND => {
+                    let around = code(&["text", "line", "word", "char"]);
+                    gradient.insert("around".into(), json!(around));
+                }
+                own_text::GRADIENT_OF => {
+                    gradient.insert("of".into(), json!(code(&["fill", "stroke", "box"])));
+                }
+                own_text::GRADIENT_ANGLE => drop(gradient.insert("angle".into(), json)),
+                own_text::GRADIENT_SCALE => drop(gradient.insert("scale".into(), json)),
+                own_text::GRADIENT => drop(gradient.insert("stops".into(), json)),
+                own_text::PAD => drop(boxed.insert("pad".into(), json)),
+                own_text::MATRIX => {
+                    if let Json::Array(sides) = json {
+                        matrix.extend(sides);
+                    }
+                }
+                own_text::DASH => dashes.push(json),
+                own_text::ROUND => drop(boxed.insert("round".into(), json)),
+                own_text::FILL => drop(boxed.insert("fill".into(), json)),
+                own_text::EDGE => drop(boxed.insert("stroke".into(), json)),
+                own_text::EDGE_WIDTH => drop(boxed.insert("stroke-width".into(), json)),
+                _ => {}
+            }
+        }
+        if !matrix.is_empty() {
+            boxed.insert("matrix".into(), Json::Array(matrix));
+        }
+        if !dashes.is_empty() {
+            let of = match boxed.is_empty() {
+                true => &mut keys,
+                false => &mut boxed,
+            };
+            of.insert("stroke-dash".into(), Json::Array(dashes));
+            of.insert("stroke-cap".into(), json!("round"));
+        }
+        if !boxed.is_empty() {
+            keys.insert("box".into(), Json::Object(boxed));
+        }
+        if !gradient.is_empty() {
+            // A box around more than a character goes past it as far as the
+            // font does ([`size_layer_by_line`](super::fonts)).
+            gradient.insert("pad".into(), json!([0, 0]));
+            keys.insert("gradient".into(), Json::Object(gradient));
         }
         merge_style(out, keys);
     }
@@ -364,7 +449,7 @@ impl Walk<'_> {
         // ([evidence B4](https://github.com/lefinehq/nakkash/blob/main/docs/design/aep-evidence.md#the-composed-line-cache)).
         let (dx, dy) = match document.frame {
             TextFrame::Box { left, top, .. } => (left, top),
-            TextFrame::Point => (0.0, 0.0),
+            TextFrame::Point | TextFrame::Hung { .. } => (0.0, 0.0),
         };
         out.lines = Some(
             document
@@ -384,13 +469,14 @@ impl Walk<'_> {
         self.uses_font(&base.font, &place.at);
         out.keys.insert("fill".into(), fill(base));
         let platform = self.project.platform;
-        let base_keys = character(base, platform);
+        let kerns = stored_kerns(document);
+        let base_keys = character(base, &kerns, platform);
         let mut style: Map<String, Json> = base_keys
             .iter()
             .filter(|(name, value)| !is_default(name, value))
             .map(|(name, value)| ((*name).to_owned(), value.clone()))
             .collect();
-        let (runs, uses) = runs(document, base, &base_keys, platform);
+        let (runs, uses) = runs(document, base, &base_keys, &kerns, platform);
         uses.into_iter()
             .for_each(|font| self.uses_font(font, &place.at));
         if !runs.is_empty() {
@@ -424,6 +510,9 @@ impl Walk<'_> {
                 false => json!([num(left), num(top), num(width), num(height)]),
             };
             out.keys.insert("box".into(), frame);
+        }
+        if let TextFrame::Hung { by, whole, round } = document.frame {
+            out.hung = Some(super::Hang { by, whole, round });
         }
         self.unsupported_style(document, place);
     }
@@ -485,6 +574,7 @@ fn runs<'d>(
     document: &'d TextDocument,
     base: &CharacterStyle,
     base_keys: &[(&'static str, Json)],
+    kerns: &StoredKerns<'_>,
     platform: Platform,
 ) -> (Vec<Json>, Vec<&'d String>) {
     let mut uses = Vec::new();
@@ -495,7 +585,7 @@ fn runs<'d>(
         .skip(1)
         .filter(|run| !run.range.is_empty())
         .filter_map(|run| {
-            let mut differs: Map<String, Json> = character(&run.style, platform)
+            let mut differs: Map<String, Json> = character(&run.style, kerns, platform)
                 .into_iter()
                 .filter(|(name, value)| base_keys.iter().all(|(n, v)| n != name || v != value))
                 .map(|(name, value)| (name.to_owned(), value))
@@ -518,6 +608,88 @@ fn runs<'d>(
         })
         .collect();
     (runs, uses)
+}
+
+/// The kerns a project stores for optically kerned text, by font and by the
+/// two characters as they are drawn, in thousandths of an em.
+type StoredKerns<'d> = BTreeMap<&'d str, BTreeMap<String, Json>>;
+
+/// The kern of each pair of optically kerned characters in `document`'s
+/// stored lines: the space after the first one's glyph less its tracking
+/// (`OK2` in `docs/design/aep-evidence.md`).
+///
+/// A segment is read when it holds one glyph and one space for each of its
+/// characters, so the two match up. Small capitals and scripts are set at a
+/// size of their own and are left to the layout, as is a character whose
+/// capital is more than one.
+fn stored_kerns(document: &TextDocument) -> StoredKerns<'_> {
+    // One entry per UTF-16 code unit, the project's count of characters;
+    // `None` for half a character.
+    let units: Vec<Option<(usize, char)>> = document
+        .text
+        .char_indices()
+        .flat_map(|(byte, c)| {
+            let whole = (c.len_utf16() == 1).then_some((byte, c));
+            std::iter::repeat_n(whole, c.len_utf16())
+        })
+        .collect();
+    let set_in = |byte: usize| {
+        let run = document.characters.iter().find(|r| r.range.contains(&byte));
+        run.map(|run| &run.style).filter(|style| {
+            style.kerning == Kerning::Optical
+                && style.baseline_option == BaselineOption::Normal
+                && matches!(style.caps, Caps::Normal | Caps::All)
+        })
+    };
+    let mut kerns = StoredKerns::new();
+    let mut start = 0;
+    for segment in document.lines.iter().flat_map(|line| &line.segments) {
+        let characters = start..start + segment.characters;
+        start = characters.end;
+        let matched = segment.glyphs.len() == segment.characters
+            && segment.spaces.len() == segment.characters;
+        let Some(units) = units.get(characters.start..characters.end.min(units.len())) else {
+            continue;
+        };
+        if !matched {
+            continue;
+        }
+        for (pair, space) in units.windows(2).zip(&segment.spaces) {
+            let &[Some((at, first)), Some((next, second))] = pair else {
+                continue;
+            };
+            let (Some(style), Some(other)) = (set_in(at), set_in(next)) else {
+                continue;
+            };
+            let em = style.size * style.horizontal_scale;
+            let drawn = drawn(first, style).zip(drawn(second, other));
+            let Some((first, second)) = drawn.filter(|_| style.font == other.font && em > 0.0)
+            else {
+                continue;
+            };
+            let kern = space / em * 1000.0 - style.tracking;
+            // To a hundredth: the project stores the space to five decimals.
+            kerns
+                .entry(style.font.as_str())
+                .or_default()
+                .entry(String::from_iter([first, second]))
+                .or_insert_with(|| num((kern * 100.0).round() / 100.0));
+        }
+    }
+    kerns
+}
+
+/// The one character `c` is drawn as in `style`: `None` for a break between
+/// lines and for a character whose capital is more than one.
+fn drawn(c: char, style: &CharacterStyle) -> Option<char> {
+    if c.is_control() {
+        return None;
+    }
+    if style.caps != Caps::All {
+        return Some(c);
+    }
+    let mut capital = c.to_uppercase();
+    capital.next().filter(|_| capital.next().is_none())
 }
 
 /// Adds `keys` to the layer's `style`, which is written only when it holds a key.
@@ -555,6 +727,21 @@ fn fill(style: &CharacterStyle) -> Json {
         .map_or_else(|| json!([0, 0, 0, 0]), color_json)
 }
 
+/// The colours of `gradient` as a text's gradient has them, each with its
+/// offset. Those the file states carry one alpha each.
+fn stops_json(gradient: &GradientStops) -> Json {
+    let alphas = gradient.alphas.iter().map(|stop| stop.alpha);
+    let stops = gradient
+        .colors
+        .iter()
+        .zip(alphas.chain(std::iter::repeat(1.0)));
+    let written = stops.map(|(stop, a)| {
+        let [r, g, b, _] = stop.color;
+        json!([num(stop.offset), color_json(&Color { r, g, b, a })])
+    });
+    written.collect()
+}
+
 /// Whether the scene's style leaves `name` at `value` when it is not
 /// written, by the format's own defaults.
 fn is_default(name: &str, value: &Json) -> bool {
@@ -578,8 +765,12 @@ fn faux_italic_degrees(platform: Platform, outlines: Option<Outlines>) -> Option
 }
 
 /// Every character key of `style` but its font and fill, with its value, for
-/// a project saved on `platform`.
-fn character(style: &CharacterStyle, platform: Platform) -> Vec<(&'static str, Json)> {
+/// a project saved on `platform` whose optical kerns are `kerns`.
+fn character(
+    style: &CharacterStyle,
+    kerns: &StoredKerns<'_>,
+    platform: Platform,
+) -> Vec<(&'static str, Json)> {
     let mut keys = Vec::new();
     // No stroke is a clear one, which draws nothing whatever its width.
     match &style.stroke {
@@ -604,6 +795,10 @@ fn character(style: &CharacterStyle, platform: Platform) -> Vec<(&'static str, J
         Kerning::Metrics | Kerning::Other(_) => "font",
     };
     keys.push(("kerning", json!(kerning)));
+    if style.kerning == Kerning::Optical {
+        let pairs = kerns.get(style.font.as_str());
+        keys.push(("optical-pairs", json!(pairs.cloned().unwrap_or_default())));
+    }
     let leading = if style.auto_leading {
         json!("auto")
     } else {

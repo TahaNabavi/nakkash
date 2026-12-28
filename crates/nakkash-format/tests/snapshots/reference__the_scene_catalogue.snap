@@ -637,7 +637,8 @@ expression: text
           "expand",
           "zigzag",
           "twist",
-          "wiggle-paths"
+          "wiggle-paths",
+          "bloat"
         ]
       },
       "properties": [
@@ -801,7 +802,17 @@ expression: text
           "doc": "corner radius in px; at most half the shorter side takes effect"
         }
       ],
-      "settings": [],
+      "settings": [
+        {
+          "name": "direction",
+          "choices": [
+            "clockwise",
+            "counterclockwise"
+          ],
+          "default": "clockwise",
+          "doc": "which way the outline runs from its first point, which a trim follows"
+        }
+      ],
       "input": null,
       "outline": null,
       "pivots": null,
@@ -849,7 +860,17 @@ expression: text
           "doc": "the ellipse's centre, in px of its group"
         }
       ],
-      "settings": [],
+      "settings": [
+        {
+          "name": "direction",
+          "choices": [
+            "clockwise",
+            "counterclockwise"
+          ],
+          "default": "clockwise",
+          "doc": "which way the outline runs from its first point, which a trim follows"
+        }
+      ],
       "input": null,
       "outline": null,
       "pivots": null,
@@ -1006,7 +1027,17 @@ expression: text
           "doc": "the outline, as SVG path data in px of its group; keys of one track may differ in vertex count and closure"
         }
       ],
-      "settings": [],
+      "settings": [
+        {
+          "name": "direction",
+          "choices": [
+            "forward",
+            "reversed"
+          ],
+          "default": "forward",
+          "doc": "which way the outline runs, which a trim follows and a `nonzero` fill counts: as `path` says it, or from its end back"
+        }
+      ],
       "input": null,
       "outline": null,
       "pivots": null,
@@ -1539,6 +1570,15 @@ expression: text
           "doc": "which areas count as inside where outlines cross"
         },
         {
+          "name": "mix",
+          "choices": [
+            "premultiplied",
+            "straight"
+          ],
+          "default": "premultiplied",
+          "doc": "what mixes between stops that are not equally opaque: `premultiplied`, each colour weighs as much as it is opaque; `straight`, colour and opacity mix apart, so the colour of a clear stop shows near it"
+        },
+        {
           "name": "composite",
           "choices": [
             "below",
@@ -1952,6 +1992,15 @@ expression: text
           "doc": "what the width, dash lengths and px taper and wave lengths are measured in: `layer`, the layer's own units, scaled with it and by a camera's distance, or `screen`, px of the frame at any scale or distance"
         },
         {
+          "name": "mix",
+          "choices": [
+            "premultiplied",
+            "straight"
+          ],
+          "default": "premultiplied",
+          "doc": "what mixes between stops that are not equally opaque: `premultiplied`, each colour weighs as much as it is opaque; `straight`, colour and opacity mix apart, so the colour of a clear stop shows near it"
+        },
+        {
           "name": "composite",
           "choices": [
             "below",
@@ -2302,10 +2351,12 @@ expression: text
             "last",
             "center",
             "edges",
-            "random"
+            "random",
+            "drawn",
+            "scattered"
           ],
           "default": "first",
-          "doc": "which copy goes first when it staggers: from the first copy, from the last, outward from the middle, inward from both ends, or shuffled by `seed`"
+          "doc": "which copy goes first when it staggers: from the first copy, from the last, outward from the middle, inward from both ends, shuffled by `seed`, `drawn` one after another in a shuffle that is always the same, or `scattered`, each at a turn of its own that others may share"
         }
       ],
       "input": null,
@@ -2601,6 +2652,43 @@ expression: text
       "outline": null,
       "pivots": null,
       "timed": true
+    },
+    {
+      "name": "bloat",
+      "role": "modifier",
+      "doc": "swells the sides of the outlines above it, and of those in the groups above it, as their points move in, or with a negative amount puckers them, for every paint that draws them",
+      "primary": {
+        "property": "amount"
+      },
+      "properties": [
+        {
+          "name": "amount",
+          "type": "number",
+          "rest": {
+            "value": "0"
+          },
+          "components": [],
+          "range": null,
+          "broadcast": false,
+          "spatial": false,
+          "doc": "how much of their way to the middle of the outline its points move, as its handles move as much away from it; a negative amount puckers: the points move out and the handles in"
+        }
+      ],
+      "settings": [
+        {
+          "name": "center",
+          "choices": [
+            "box",
+            "mean"
+          ],
+          "default": "box",
+          "doc": "what the outline's middle is: `box` the middle of the box around its points, `mean` the mean of them"
+        }
+      ],
+      "input": null,
+      "outline": null,
+      "pivots": null,
+      "timed": false
     }
   ],
   "effects": [
@@ -3002,12 +3090,12 @@ expression: text
           },
           "components": [],
           "range": [
-            0.0,
+            -3.0,
             1.0
           ],
           "broadcast": false,
           "spatial": false,
-          "doc": "how much of the tint replaces the colours, 0 to 1"
+          "doc": "how much of the tint replaces the colours, 1 all; below 0 they move away from it"
         }
       ],
       "settings": [],
@@ -11456,10 +11544,20 @@ expression: text
           "name": "edges",
           "choices": [
             "transparent",
-            "repeat"
+            "repeat",
+            "mirror"
           ],
           "default": "transparent",
-          "doc": "what lies beyond the frame's edges while blurring: nothing, or the edge pixels repeated"
+          "doc": "what lies beyond the frame's edges while blurring: nothing, the edge pixels repeated, or the pixels before them mirrored"
+        },
+        {
+          "name": "space",
+          "choices": [
+            "gamma",
+            "linear"
+          ],
+          "default": "gamma",
+          "doc": "what is averaged: `gamma` the values as they are, `linear` light, decoding sRGB first and encoding it again after"
         }
       ],
       "input": null,
@@ -14872,6 +14970,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15020,6 +15130,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15165,6 +15287,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15313,6 +15447,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15434,6 +15580,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15534,6 +15692,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15742,6 +15912,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15772,6 +15954,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -15877,6 +16071,18 @@ expression: text
             "add",
             "linear-light",
             "subtract",
+            "divide",
+            "linear-burn",
+            "vivid-light",
+            "pin-light",
+            "hard-mix",
+            "lighter-color",
+            "darker-color",
+            "lighter-luma",
+            "hue-clamped",
+            "saturation-clamped",
+            "color-clamped",
+            "luminosity-clamped",
             "stencil-alpha",
             "stencil-luma",
             "silhouette-alpha",
@@ -16264,10 +16470,23 @@ expression: text
             "last",
             "center",
             "edges",
-            "random"
+            "random",
+            "drawn",
+            "scattered"
           ],
           "default": "first",
-          "doc": "which part goes first when it staggers: in reading order, the reverse, outward from the middle, inward from both ends, or shuffled by `seed`"
+          "doc": "which part goes first when it staggers: in reading order, the reverse, outward from the middle, inward from both ends, shuffled by `seed`, `drawn` one after another in a shuffle that is always the same, or `scattered`, each at a turn of its own that others may share"
+        },
+        {
+          "name": "about",
+          "choices": [
+            "own",
+            "word",
+            "line",
+            "all"
+          ],
+          "default": "own",
+          "doc": "what a part turns, slants and scales about: what the text's `anchor-by` says, or the middle of the foot of its word, its line or the whole text, each of which then moves as one, after what is done to its characters"
         },
         {
           "name": "track",
@@ -16809,6 +17028,24 @@ expression: text
       "on_layer": false
     },
     {
+      "name": "stroke-join",
+      "form": "`miter`, `round` or `bevel`",
+      "doc": "the shape of the stroke at the corners of the glyphs; `miter` by default",
+      "on_layer": false
+    },
+    {
+      "name": "stroke-dash",
+      "form": "a list of px, e.g. `[12, 6]`",
+      "doc": "the lengths of the stroke's dashes and gaps in turn; none, so whole, by default",
+      "on_layer": false
+    },
+    {
+      "name": "stroke-cap",
+      "form": "`butt`, `round` or `square`",
+      "doc": "the shape of the ends of the stroke's dashes; `butt` by default",
+      "on_layer": false
+    },
+    {
       "name": "paint",
       "form": "`fill-over` or `stroke-over`",
       "doc": "which of fill and stroke is drawn on top; the fill by default",
@@ -16824,6 +17061,12 @@ expression: text
       "name": "kerning",
       "form": "`font`, `none` or `optical`",
       "doc": "how pairs of characters are spaced: by the font's kerning pairs (the default), not at all, or by their shapes",
+      "on_layer": false
+    },
+    {
+      "name": "optical-pairs",
+      "form": "pairs of characters and their kerns, in thousandths of an em, e.g. `{\"AT\": -80}`",
+      "doc": "the kerns optical kerning gives these pairs instead of the ones it measures, by the two characters as drawn (capitals under `caps: all`)",
       "on_layer": false
     },
     {
@@ -16981,6 +17224,18 @@ expression: text
       "form": "`each`, `fills-over` or `strokes-over`",
       "doc": "how fills and strokes stack across characters: each character in its own `paint` order, every fill over every stroke, or every stroke over every fill; each by default",
       "on_layer": false
+    },
+    {
+      "name": "box",
+      "form": "an object, e.g. `{\"around\":\"line\",\"pad\":[24,8],\"round\":12,\"fill\":\"#101418\"}`",
+      "doc": "draws a box behind the text, each `line`, each `word` or each `char`, from the ascent of its font to its descent and `pad` px past it across and down, with corners of the radius `round`, filled with `fill` and edged with `stroke`, `stroke-width` px wide; it follows the words as they change, and text along a `path` has none",
+      "on_layer": false
+    },
+    {
+      "name": "gradient",
+      "form": "an object, e.g. `{\"stops\":[\"#FF5A36\",\"#7A2BFF\"],\"angle\":90,\"around\":\"line\"}`",
+      "doc": "paints the letters with a gradient of the colours `stops`, spread evenly or each written `[offset, colour]`, that runs at `angle` degrees clockwise from left to right (90 is downwards) across the box of the text, each `line`, each `word` or each `char` (`around`, the text by default), `scale` times as long as the box and `pad` px past it; `of` is the paint it takes the place of, `fill` or `stroke`",
+      "on_layer": false
     }
   ],
   "blend_modes": [
@@ -17003,6 +17258,18 @@ expression: text
     "add",
     "linear-light",
     "subtract",
+    "divide",
+    "linear-burn",
+    "vivid-light",
+    "pin-light",
+    "hard-mix",
+    "lighter-color",
+    "darker-color",
+    "lighter-luma",
+    "hue-clamped",
+    "saturation-clamped",
+    "color-clamped",
+    "luminosity-clamped",
     "stencil-alpha",
     "stencil-luma",
     "silhouette-alpha",

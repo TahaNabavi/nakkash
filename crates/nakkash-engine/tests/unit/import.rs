@@ -59,7 +59,7 @@ fn reports_a_missing_file_and_a_file_that_is_not_a_project() {
             Kind::Invalid,
             Some(
                 "one of these: `.aep`, `.drp`, `.drfx`, `.mogrt`, `.prproj`, `.fcpxml`, `.motn`, `.moti`, \
-                 `.moef`, `.motr`, `.comp`, `.setting`"
+                 `.moef`, `.motr`, `.comp`, `.setting`, `.lottie`, `.json`"
             )
         )
     );
@@ -346,6 +346,8 @@ fn import_of(json: &str) -> Import {
         text_size: nakkash_import::format::TextSize::Em,
         sources: nakkash_import::map::Sources::default(),
         unmeasured: Vec::new(),
+        embedded: Vec::new(),
+        hung: std::collections::BTreeMap::new(),
     }
 }
 
@@ -451,6 +453,7 @@ fn a_box_widens_to_keep_the_lines_the_project_laid_out() {
                 advances: Vec::new(),
                 width: 205.0,
                 glyphs: Vec::new(),
+                spaces: Vec::new(),
             }],
         }],
     }];
@@ -522,10 +525,8 @@ fn a_text_of_a_composition_of_nodes_is_sized_by_the_font_it_gets() {
         .and_then(|font| font.split_once(' '))
         .expect("a font");
     let size: f64 = size.parse().expect("a size");
-    let line = fonts
-        .named(name)
-        .and_then(Face::line_height)
-        .expect("a line");
+    let [ascent, descent] = fonts.named(name).and_then(Face::line).expect("a line");
+    let line = ascent + descent;
     assert!((size * line - 153.6).abs() < 1e-3, "{size} by {line}");
     let tracking = layer["style"]["tracking"].as_f64().expect("a tracking");
     assert!((tracking * size / 1000.0 - 19.2).abs() < 1e-3, "{tracking}");

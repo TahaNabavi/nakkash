@@ -298,7 +298,7 @@ impl Formulas {
                 None => refused("that reads a spline without keys".to_owned()),
             },
             Source::Tool(port) => match graph.tool(port.tool).kind.as_str() {
-                "PublishNumber" => Spring::Same(self.place(port.tool, "Value")),
+                "PublishNumber" | "PublishPoint" => Spring::Same(self.place(port.tool, "Value")),
                 "XYPath" => Spring::Sides(["X", "Y"].map(|side| self.place(port.tool, side))),
                 kind if output(kind).is_some() => Spring::Same(self.place(port.tool, &port.output)),
                 kind => refused(format!("that reads what a `{kind}` gives")),
@@ -488,15 +488,17 @@ impl Formulas {
     /// What the modifier `id` gives at `frame`, which leads a number that
     /// goes from 0 to 1 along a curve.
     fn eased(&mut self, around: &Around<'_, '_>, id: Id, frame: f64) -> Result<Val, Refusal> {
-        let along = match &*self.chosen(around, id, "Source", frame)? {
-            // The part of the composition's frames that has passed: the
-            // frame after the last is at 1.
+        let (along, whole) = match &*self.chosen(around, id, "Source", frame)? {
+            // The part of the composition's frames that has passed: the last
+            // is at 1 ([D455]). What it waits for is a part of all of them
+            // ([D456]), one more than there are steps.
             "Duration" => {
                 self.moving = true;
                 let [first, last] = around.range;
-                (frame - first) / (last - first + 1.0).max(1.0)
+                let steps = (last - first).max(1.0);
+                ((frame - first) / steps, (steps + 1.0) / steps)
             }
-            "Custom" => self.operand(around, id, "Input", frame)?,
+            "Custom" => (self.operand(around, id, "Input", frame)?, 1.0),
             other => {
                 return Err(Refusal::new(format!("that follows its `{other}`")));
             }
@@ -509,10 +511,15 @@ impl Formulas {
             ],
             _ => ["Linear"; 2].map(Rc::from),
         };
-        let shape = Shape::named(&curve, &enters, &leaves)?;
         let mut number = |name: &str| self.operand(around, id, name, frame);
-        let passed = (along - number("TimeOffset")?) * number("TimeScale")?;
-        let eased = shape.at(passed.clamp(0.0, 1.0));
+        let passed = (along - number("TimeOffset")? * whole) * number("TimeScale")?;
+        let passed = passed.clamp(0.0, 1.0);
+        let eased = match &*curve {
+            // A curve of its own, whose keys lie from 0 to 1.
+            "Custom" => self.operand(around, id, "Lookup", passed)?,
+            _ => Shape::named(&curve, &enters, &leaves)?.at(passed),
+        };
+        let mut number = |name: &str| self.operand(around, id, name, frame);
         let eased = match number("Invert")? {
             0.0 => eased,
             _ => 1.0 - eased,
@@ -717,7 +724,7 @@ fn usual(around: &Around<'_, '_>, id: Id, name: &str) -> Option<Val> {
     }
     let middle = Val::Point([0.5, 0.5]);
     Some(match (tool.kind.as_str(), name) {
-        ("Transform" | "Merge" | "TextPlus", "Center") | ("Transform", "Pivot") => middle,
+        ("Transform" | "Merge" | "TextPlus" | "sText", "Center") | ("Transform", "Pivot") => middle,
         ("RectangleMask" | "EllipseMask" | "PolylineMask", "Center") => middle,
         ("RectangleMask" | "EllipseMask", "Width" | "Height") => Val::Number(0.5),
         ("RectangleMask" | "EllipseMask", "Angle") => Val::Number(0.0),
@@ -726,8 +733,9 @@ fn usual(around: &Around<'_, '_>, id: Id, name: &str) -> Option<Val> {
         ("Transform" | "Merge", "Angle") => Val::Number(0.0),
         ("Transform", "XSize" | "YSize" | "Aspect") => Val::Number(1.0),
         ("Merge", "Blend") => Val::Number(1.0),
-        ("TextPlus", "LineSpacing" | "CharacterSpacing") => Val::Number(1.0),
+        ("TextPlus" | "sText", "LineSpacing" | "CharacterSpacing") => Val::Number(1.0),
         ("XYPath", "X" | "Y") => Val::Number(0.5),
+        ("LUTLookup", "Source") => Val::Text("Duration".into()),
         ("LUTLookup", "Curve" | "EaseIn" | "EaseOut") => Val::Text("Linear".into()),
         ("LUTLookup", "Scale" | "TimeScale")
         | ("Calculation", "FirstOperandTimeScale" | "SecondOperandTimeScale") => Val::Number(1.0),
@@ -740,10 +748,10 @@ fn usual(around: &Around<'_, '_>, id: Id, name: &str) -> Option<Val> {
             | "FirstOperandTimeOffset"
             | "SecondOperandTimeOffset",
         ) => Val::Number(0.0),
-        ("Background" | "TextPlus" | "sRender" | "Renderer3D", "Width") => {
+        ("Background" | "TextPlus" | "sText" | "sRender" | "Renderer3D", "Width") => {
             Val::Number(around.frame[0])
         }
-        ("Background" | "TextPlus" | "sRender" | "Renderer3D", "Height") => {
+        ("Background" | "TextPlus" | "sText" | "sRender" | "Renderer3D", "Height") => {
             Val::Number(around.frame[1])
         }
         ("Background", "TopLeftRed" | "TopLeftGreen" | "TopLeftBlue") => Val::Number(0.0),

@@ -24,6 +24,9 @@ pub(crate) enum Convert {
     Level,
     /// A number in an effect's own units, times the scene's units per one.
     Times(f64),
+    /// A number, less this: a size the original draws that much smaller
+    /// than it says.
+    Less(f64),
     /// A number in an effect's own units, times this share of the width of
     /// the layer's effect space, in px: a size the original measures
     /// against the layer's width. The walk makes it [`Convert::Times`]
@@ -54,6 +57,12 @@ pub(crate) enum Convert {
     /// walk makes it [`Convert::Sized`] with the parameter's default, times
     /// the space's size, as the origin. Until then it converts as a point.
     FromRest,
+    /// A point in fractions of a layer's effect space, as an effect stores
+    /// its points, that names a px rather than a place: the original draws
+    /// about the middle of the px whose corner it is. The walk makes it
+    /// [`Convert::Sized`] with an origin half a px less. Until then it
+    /// converts as a point.
+    PixelMiddle,
     /// A colour, to `[r, g, b, 1]`: the project draws every colour it
     /// stores opaque, whatever alpha the colour carries, and keeps opacity
     /// in properties of its own.
@@ -85,6 +94,7 @@ impl Convert {
         match self {
             Convert::Sized { origin, .. } => origin[dim.min(1)],
             Convert::LightAngle => -270.0,
+            Convert::Less(n) => n,
             _ => 0.0,
         }
     }
@@ -92,7 +102,7 @@ impl Convert {
     /// How one component of a value of this kind becomes a scene number.
     pub(super) fn component(self, dim: usize) -> Convert {
         match self {
-            Convert::Point | Convert::FromRest => Convert::Number,
+            Convert::Point | Convert::FromRest | Convert::PixelMiddle => Convert::Number,
             Convert::PointPercent => Convert::Percent,
             Convert::Sized { size, origin } => Convert::Sized {
                 size: [size[dim.min(1)]; 2],
@@ -114,7 +124,11 @@ impl Convert {
     /// How many components the scene value has, for eases per component.
     fn dims(self) -> usize {
         match self {
-            Convert::Point | Convert::FromRest | Convert::PointPercent | Convert::Sized { .. } => 2,
+            Convert::Point
+            | Convert::FromRest
+            | Convert::PixelMiddle
+            | Convert::PointPercent
+            | Convert::Sized { .. } => 2,
             _ => 1,
         }
     }
@@ -129,11 +143,16 @@ impl Convert {
                 | Convert::Percent
                 | Convert::Level
                 | Convert::Times(_)
+                | Convert::Less(_)
                 | Convert::Sized { .. },
                 Value::Number(n),
             ) => Some(num(scene(*n, 0))),
             (
-                Convert::Point | Convert::FromRest | Convert::PointPercent | Convert::Sized { .. },
+                Convert::Point
+                | Convert::FromRest
+                | Convert::PixelMiddle
+                | Convert::PointPercent
+                | Convert::Sized { .. },
                 Value::Vector2([x, y]) | Value::Vector3([x, y, _]),
             ) => Some(json!([num(scene(*x, 0)), num(scene(*y, 1))])),
             (Convert::Depth, Value::Vector3([_, _, z]) | Value::Number(z)) => Some(num(*z)),
@@ -534,7 +553,7 @@ fn spatial_split(
                 let (flat, space) = (moved(0..2), moved(0..3));
                 // The share of the speed along the line each part takes.
                 let share = |part: f64| if space > 0.0 { part / space } else { 0.0 };
-                let ease = crate::eval::curve(at, next, 0);
+                let ease = crate::eval::curve_along(at, next);
                 let point_curve = curves(std::iter::once(scaled(ease, factor * share(flat))));
                 let depth_curve = curves(std::iter::once(scaled(
                     ease,
@@ -675,7 +694,8 @@ fn frames_between(from: f64, to: f64, frame_rate: f64) -> Vec<f64> {
     frames
 }
 
-/// The curve from `key` to `next` ([`crate::eval::curve`]), one per component
+/// The curve from `key` to `next` ([`crate::eval::curve`], or along a path
+/// [`crate::eval::curve_along`]), one per component
 /// where the project keeps one per dimension, with speeds per second of the
 /// layer's own time, which a stretch slows.
 fn curve(key: &Keyframe, next: &Keyframe, convert: Convert, spatial: bool, clock: Clock) -> Json {
@@ -687,7 +707,7 @@ fn curve(key: &Keyframe, next: &Keyframe, convert: Convert, spatial: bool, clock
         true => {
             let factor = f64::midpoint(convert.factor(0), convert.factor(1)) * stretch;
             curves(std::iter::once(scaled(
-                crate::eval::curve(key, next, 0),
+                crate::eval::curve_along(key, next),
                 factor,
             )))
         }

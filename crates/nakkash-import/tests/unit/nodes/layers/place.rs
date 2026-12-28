@@ -5,6 +5,7 @@ use pretty_assertions::assert_eq;
 use rstest::rstest;
 
 use super::*;
+use crate::model::TrackMatte;
 use crate::nodes::layers::Lowered;
 use crate::nodes::layers::tests::{lowered, notes, stacks, top, value};
 
@@ -83,11 +84,11 @@ fn an_apply_mode_is_a_blend_mode(
 }
 
 #[test]
-fn an_operator_other_than_over_is_named() {
-    let made = merged("Operator = Input { Value = FuID { \"In\" } }", "");
+fn an_operator_it_does_not_know_is_named() {
+    let made = merged("Operator = Input { Value = FuID { \"Beside\" } }", "");
     assert_eq!(
         notes(&made),
-        ["Over: the operator `In` (put over its background)"]
+        ["Over: the operator `Beside` (put over its background)"]
     );
 }
 
@@ -176,29 +177,51 @@ fn a_point_with_keys_for_each_side_keeps_them() {
     assert_eq!(y, Kept::Number(75.0));
 }
 
-/// A merge whose centre goes along a path of two straight sides, 60 and 60
-/// px, keyed by `keys`.
-fn along(keys: &str) -> Lowered {
+/// A merge whose centre goes along the path through `points`, keyed by
+/// `keys`.
+fn along(points: &str, keys: &str) -> Lowered {
     merged(
         "Center = Input { SourceOp = \"Path1\", Source = \"Position\" }",
         &format!(
             "Path1 = PolyPath {{ Inputs = {{
                  Displacement = Input {{ SourceOp = \"Far\", Source = \"Value\" }},
-                 PolyLine = Input {{ Value = Polyline {{ Points = {{
-                     {{ X = -0.3, Y = 0 }}, {{ X = 0, Y = 0 }}, {{ X = 0, Y = 0.6 }} }} }} }} }} }},
+                 PolyLine = Input {{ Value = Polyline {{ Points = {{ {points} }} }} }} }} }},
              Far = BezierSpline {{ KeyFrames = {{ {keys} }} }},"
         ),
     )
 }
 
+/// Two sides of 60 px each, which are 0.3 of the width and 0.6 of the height.
+const CORNER: &str = "{ X = -0.3, Y = 0 }, { X = 0, Y = 0 }, { X = 0, Y = 0.6 }";
+
 #[rstest]
-#[case::a_key_at_each_point(
+// The corner is a third of the way, as its sides count in shares.
+#[case::by_the_corner(
+    CORNER,
     "[0] = { 0, Flags = { Linear = true } }, [10] = { 0.5, Flags = { Linear = true } }, [20] = { 1 }",
-    3
+    21,
+    [[40.0, 50.0], [85.0, 50.0], [100.0, 12.5]]
 )]
-#[case::from_end_to_end("[0] = { 0, Flags = { Linear = true } }, [20] = { 1 }", 21)]
-fn a_path_is_followed_by_length(#[case] keys: &str, #[case] count: usize) {
-    let made = along(keys);
+#[case::from_end_to_end(
+    CORNER,
+    "[0] = { 0, Flags = { Linear = true } }, [20] = { 1 }",
+    21,
+    [[40.0, 50.0], [85.0, 50.0], [100.0, 12.5]]
+)]
+// A side alone goes evenly in px as well, and needs no more than its keys.
+#[case::one_side(
+    "{ X = -0.3, Y = 0 }, { X = 0, Y = 0.6 }",
+    "[0] = { 0, Flags = { Linear = true } }, [20] = { 1 }",
+    2,
+    [[40.0, 50.0], [55.0, 35.0], [85.0, 5.0]]
+)]
+fn a_path_is_followed_by_its_length_in_shares(
+    #[case] points: &str,
+    #[case] keys: &str,
+    #[case] count: usize,
+    #[case] expected: [[f64; 2]; 3],
+) {
+    let made = along(points, keys);
     let layer = &top(&made)[0];
     let positions = layer
         .properties
@@ -206,11 +229,7 @@ fn a_path_is_followed_by_length(#[case] keys: &str, #[case] count: usize) {
         .find(|property| property.match_name == "ADBE Position")
         .expect("a position");
     assert!(matches!(&positions.value, Stream::Animated(keys) if keys.len() == count));
-    for (time, expected) in [
-        (0.0, [40.0, 50.0]),
-        (0.5, [70.0, 50.0]),
-        (1.5, [100.0, 20.0]),
-    ] {
+    for (time, expected) in [0.0, 0.5, 1.5].into_iter().zip(expected) {
         let at = first(&made, "ADBE Position", time);
         let off = (at[0] - expected[0]).hypot(at[1] - expected[1]);
         assert!(off < 1e-3, "at {time}: {at:?}");
@@ -305,4 +324,91 @@ fn what_a_layer_of_many_states_besides_is_named() {
             "All: `Layer1.Size` of a `MultiMerge`"
         ]
     );
+}
+
+#[test]
+fn a_path_lies_about_its_own_centre() {
+    let made = merged(
+        "Center = Input { SourceOp = \"Path1\", Source = \"Position\" }",
+        "Path1 = PolyPath { Inputs = { Center = Input { Value = { 0.6, 0.25 } },
+             PolyLine = Input { Value = Polyline { Points = { { X = -0.1, Y = 0 }, { X = 0.1, Y = 0 } } } } } },",
+    );
+    assert_eq!(notes(&made), Vec::<String>::new());
+    assert_eq!(first(&made, "ADBE Position", 0.0), [100.0, 75.0, 0.0]);
+}
+
+#[test]
+fn a_vector_counts_in_widths_of_the_picture() {
+    let made = merged(
+        "Center = Input { SourceOp = \"V\", Source = \"Position\" }",
+        "V = Vector { Inputs = { Distance = Input { Value = 0.1 }, Angle = Input { Value = 90 } } },",
+    );
+    assert_eq!(notes(&made), Vec::<String>::new());
+    let at = first(&made, "ADBE Position", 0.0);
+    // 20 px up, in a picture 200 px wide.
+    assert!(
+        (at[0] - 100.0).abs() < 1e-9 && (at[1] - 30.0).abs() < 1e-9,
+        "{at:?}"
+    );
+}
+
+#[test]
+fn a_published_point_stands_for_its_own() {
+    let made = merged(
+        "Center = Input { SourceOp = \"P\", Source = \"Value\" }",
+        "P = PublishPoint { Inputs = { Value = Input { Value = { 0.25, 0.75 } } } },",
+    );
+    assert_eq!(first(&made, "ADBE Position", 0.0), [50.0, 25.0, 0.0]);
+}
+
+#[test]
+fn a_plugin_moves_a_picture_by_its_sliders() {
+    let made = lowered(
+        "A = Background { }, T = ofx.com.blackmagicdesign.resolvefx.Transform { Inputs = {
+             Source = Input { SourceOp = \"A\" }, posX = Input { Value = 0.25 },
+             posY = Input { Value = 0.5 }, zoom = Input { Value = 0.5 } } },
+         Out = Saver { Inputs = { Input = Input { SourceOp = \"T\" } } },",
+    );
+    let layer = &top(&made)[0];
+    assert_eq!(
+        value(layer, "ADBE Position", 0.0),
+        Some(Kept::Vector3([150.0, 0.0, 0.0]))
+    );
+    assert_eq!(notes(&made), Vec::<String>::new());
+}
+
+#[rstest]
+#[case::mask("Mask", &[("Below", Some(TrackMatte::Alpha))])]
+#[case::stencil("Stencil", &[("Below", Some(TrackMatte::AlphaInverted))])]
+#[case::inside("In", &[("Above", Some(TrackMatte::Alpha))])]
+#[case::outside("Held Out", &[("Above", Some(TrackMatte::AlphaInverted))])]
+#[case::under("Under", &[("Below", None), ("Above", None)])]
+fn an_operator_keeps_what_it_says(
+    #[case] operator: &str,
+    #[case] expected: &[(&str, Option<TrackMatte>)],
+) {
+    let made = merged(
+        &format!("Operator = Input {{ Value = FuID {{ \"{operator}\" }} }}"),
+        "",
+    );
+    let shown: Vec<(&str, Option<TrackMatte>)> = top(&made)
+        .iter()
+        .filter(|layer| layer.switches.enabled)
+        .map(|layer| {
+            let cut = layer.matte_layer.map(|_| layer.track_matte);
+            // Each is a picture of its own by now.
+            let inside = made
+                .project
+                .items
+                .iter()
+                .find(|item| Some(item.id) == layer.source)
+                .and_then(|item| match &item.kind {
+                    crate::model::ItemKind::Composition(stack) => stack.layers.first(),
+                    _ => None,
+                });
+            (inside.unwrap_or(layer).name.as_str(), cut)
+        })
+        .collect();
+    assert_eq!(shown, expected);
+    assert_eq!(notes(&made), Vec::<String>::new());
 }

@@ -44,6 +44,26 @@ pub struct Run<S> {
 pub enum TextFrame {
     /// Point text: each paragraph is one line, starting at the layer's origin.
     Point,
+    /// Point text that hangs by the top of its lines, which stands as high
+    /// as its font says: known, as the size of its letters is, once the
+    /// import has the font ([D455]).
+    ///
+    /// [D455]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D455-what-the-originals-own-frames-of-a-drp-settle.md
+    Hung {
+        /// How much of that height is above the layer's anchor: 1 for a text
+        /// that hangs from its top, a half for one about its middle.
+        by: f64,
+        /// Whether it hangs by the whole of its lines, from the font's ascent
+        /// to its descent ([D456]).
+        ///
+        /// [D456]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D456-texts-of-a-composition-of-nodes-stand-in-space.md
+        whole: bool,
+        /// Whether it is set around a circle about the layer's origin, which
+        /// is as much larger or smaller as the text hangs off it ([D456]).
+        ///
+        /// [D456]: https://github.com/lefinehq/nakkash/blob/main/docs/design/decisions/D456-texts-of-a-composition-of-nodes-stand-in-space.md
+        round: bool,
+    },
     /// Box text: lines wrap inside a box, in layer pixels.
     Box {
         /// The left edge.
@@ -156,6 +176,10 @@ pub struct ComposedSegment {
     pub width: f64,
     /// The glyph ids of its glyph runs, in order (inferred).
     pub glyphs: Vec<u32>,
+    /// The space after each of those glyphs beyond its own advance, in
+    /// pixels, where the project stores it: tracking, and the kern of
+    /// optically kerned characters (inferred).
+    pub spaces: Vec<f64>,
 }
 
 coded! {

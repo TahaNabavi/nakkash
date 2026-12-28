@@ -13,7 +13,7 @@
 use nakkash_format::shorthand::MATTE_MODES;
 use nakkash_format::text::{
     ALIGNS, ANCHORS_BY, CAPS, KERNINGS, MISSING_GLYPHS, OUTLINES, PAINT_ORDERS, PAINTS_ACROSS,
-    SCRIPTS,
+    SCRIPTS, STROKE_CAPS, STROKE_JOINS,
 };
 use nakkash_format::{BLEND_MODES, key};
 
@@ -54,6 +54,8 @@ pub enum Form {
     Flag,
     /// `true`, `false` or an angle in degrees.
     Slant,
+    /// Kerns by pair of characters, `{"AT": -80}`.
+    PairKerns,
     /// A font, `<family> <size> [<weight>]`.
     Font,
     /// An object of text style keys, each from the style table.
@@ -92,6 +94,8 @@ pub enum Form {
     Number(f64, f64),
     /// `auto` or a number of px.
     Leading,
+    /// The lengths of dashes and gaps, in px.
+    Dashes,
     /// A point of two fractions from -1 to 1.
     Fraction,
 }
@@ -359,15 +363,19 @@ pub fn matte_modes() -> Vec<&'static str> {
 const LANGS: [&str; 6] = ["en", "tr", "de", "pt-BR", "ar", "ja"];
 
 /// The text style keys, in `STYLE_KEYS` order.
-pub const STYLE: [Row; 34] = [
+pub const STYLE: [Row; 40] = [
     draw("font", Form::Font, 0.3),
     draw("italic", Form::Flag, 0.2),
     draw("fill", Form::Colour, 0.4),
     draw("stroke", Form::Colour, 0.2),
     draw("stroke-width", Form::Number(0.0, 12.0), 0.2),
+    draw("stroke-join", Form::Choice(|| names(&STROKE_JOINS)), 0.1),
+    draw("stroke-dash", Form::Dashes, 0.1),
+    draw("stroke-cap", Form::Choice(|| names(&STROKE_CAPS)), 0.1),
     draw("paint", Form::Choice(|| names(&PAINT_ORDERS)), 0.1),
     draw("tracking", Form::Number(-200.0, 800.0), 0.3),
     draw("kerning", Form::Choice(|| names(&KERNINGS)), 0.1),
+    draw("optical-pairs", Form::PairKerns, 0.1),
     draw("horizontal-scale", Form::Number(0.25, 3.0), 0.15),
     draw("vertical-scale", Form::Number(0.25, 3.0), 0.15),
     draw("leading", Form::Leading, 0.2),
@@ -404,6 +412,8 @@ pub const STYLE: [Row; 34] = [
         "does nothing without `path`, which is never drawn",
     ),
     draw("paint-across", Form::Choice(|| names(&PAINTS_ACROSS)), 0.1),
+    left("box", "is an object, which no form here draws"),
+    left("gradient", "is an object, which no form here draws"),
 ];
 
 /// The row of `key` in `table`.

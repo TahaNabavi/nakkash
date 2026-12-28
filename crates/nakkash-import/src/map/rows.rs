@@ -7,6 +7,7 @@
 use nakkash_format::item::{ANIMATORS, EFFECTS, FINISH, ItemKind, MASKS, SELECTORS, SHAPES};
 
 use super::keys::Convert;
+use crate::layered::own_text;
 
 /// Where a property goes.
 #[derive(Debug, Clone, Copy)]
@@ -630,10 +631,17 @@ const GRADIENT_STROKE_IN_SHARES: [Row; 31] =
 const GRADIENT_STROKE_IN_PX: [Row; 31] = joined(GRADIENT_STROKE_OWN, taper_rows(Convert::Number));
 
 const STAR_TYPES: &[(i64, &str)] = &[(1, "star"), (2, "polygon")];
-/// A shape's direction: 1 is the default, clockwise, and 3 reverses it. The
-/// meaning of 2, which some paths, rectangles and ellipses store, is not
-/// known, so it is reported.
-const SHAPE_DIRECTIONS: &[(i64, &str)] = &[(1, "clockwise"), (3, "counterclockwise")];
+/// The direction a shape runs in, whose buttons stand beside the shape's name:
+/// its property is stored hidden, and counts all the same.
+pub(super) const SHAPE_DIRECTION: &str = "ADBE Vector Shape Direction";
+const SHAPE_DIRECTIONS: &[(i64, &str)] = &[
+    (1, "clockwise"),
+    // The first of the two buttons, pressed.
+    (2, "clockwise"),
+    (3, "counterclockwise"),
+];
+/// The same buttons on a path, which has a way it was drawn.
+const PATH_DIRECTIONS: &[(i64, &str)] = &[(1, "forward"), (2, "forward"), (3, "reversed")];
 /// Trim Multiple Shapes: simultaneously cuts each outline the same way,
 /// individually cuts them one after another as one line.
 const TRIM_MODES: &[(i64, &str)] = &[(1, "each"), (2, "joined")];
@@ -1209,7 +1217,19 @@ const OVERFLOWS: &[(i64, &str)] = &[
     (4, "clip"),
 ];
 const DIMENSIONS: &[(i64, &str)] = &[(1, "both"), (2, "horizontal"), (3, "vertical")];
+
+/// What a bloat moves an outline about, which no layered project says: the
+/// name is ours, for a format whose player takes another middle.
+pub(crate) const BLOAT_CENTER: &str = "Bloat Center";
+
+/// What it says.
+const BLOAT_CENTERS: &[(i64, &str)] = &[(0, "box"), (1, "mean")];
+
+/// What a blur averages: the values as they are, or light.
+const BLUR_SPACES: &[(i64, &str)] = &[(0, "gamma"), (1, "linear")];
 const EDGES: &[(i64, &str)] = &[(0, "transparent"), (1, "repeat")];
+/// The same of a blur, with the one our own files of timelines need.
+const BLUR_EDGES: &[(i64, &str)] = &[(0, "transparent"), (1, "repeat"), (2, "mirror")];
 const MINIMAX_OPERATIONS: &[(i64, &str)] = &[
     (1, "minimum"),
     (2, "maximum"),
@@ -1527,8 +1547,8 @@ const SHAPES_OF_RANGE: &[(i64, &str)] = &[
 ];
 
 use Convert::{
-    Angles, Color, FromRest, Level, LightAngle, Number, OfWidth, Path, Percent, Point,
-    PointPercent, Times,
+    Angles, Color, FromRest, Less, Level, LightAngle, Number, OfWidth, Path, Percent, PixelMiddle,
+    Point, PointPercent, Times,
 };
 use Missing::{Absent, CameraPosition, CameraZoom, CompCentre, Parameter, SourceCentre};
 
@@ -2402,7 +2422,7 @@ const VECTOR_TRANSFORM: [Row; 7] = [
     row(
         "ADBE Vector Skew Axis",
         To::Prop("skew-axis"),
-        Number,
+        Times(-1.0),
         Absent,
     ),
 ];
@@ -2983,10 +3003,10 @@ pub(super) static KINDS: &[Kind] = &[
                 Absent,
             ),
             row(
-                "ADBE Vector Shape Direction",
-                To::OnlyDefault("reversed path direction"),
+                SHAPE_DIRECTION,
+                To::Setting("direction", SHAPE_DIRECTIONS),
                 Number,
-                Missing::Number(1.0),
+                Absent,
             ),
         ],
         parts: &[],
@@ -3010,10 +3030,10 @@ pub(super) static KINDS: &[Kind] = &[
                 Absent,
             ),
             row(
-                "ADBE Vector Shape Direction",
-                To::OnlyDefault("reversed path direction"),
+                SHAPE_DIRECTION,
+                To::Setting("direction", SHAPE_DIRECTIONS),
                 Number,
-                Missing::Number(1.0),
+                Absent,
             ),
         ],
         parts: &[],
@@ -3074,7 +3094,7 @@ pub(super) static KINDS: &[Kind] = &[
                 Absent,
             ),
             row(
-                "ADBE Vector Shape Direction",
+                SHAPE_DIRECTION,
                 To::Setting("direction", SHAPE_DIRECTIONS),
                 Number,
                 Absent,
@@ -3090,10 +3110,10 @@ pub(super) static KINDS: &[Kind] = &[
         rows: &[
             row("ADBE Vector Shape", To::Prop("path"), Path, Absent),
             row(
-                "ADBE Vector Shape Direction",
-                To::OnlyDefault("reversed path direction"),
+                SHAPE_DIRECTION,
+                To::Setting("direction", PATH_DIRECTIONS),
                 Number,
-                Missing::Number(1.0),
+                Absent,
             ),
         ],
         parts: &[],
@@ -3295,6 +3315,7 @@ pub(super) static KINDS: &[Kind] = &[
         item: "repeater",
         table: &SHAPES,
         rows: &[
+            row(own_text::STAGGER, To::Prop("stagger"), Number, Absent),
             row(
                 "ADBE Vector Repeater Copies",
                 To::Prop("copies"),
@@ -3433,7 +3454,7 @@ pub(super) static KINDS: &[Kind] = &[
                 "ADBE Vector Zigzag Size",
                 To::Prop("size"),
                 Number,
-                Missing::Number(10.0),
+                Missing::Number(5.0),
             ),
             row(
                 "ADBE Vector Zigzag Detail",
@@ -3444,6 +3465,27 @@ pub(super) static KINDS: &[Kind] = &[
             row(
                 "ADBE Vector Zigzag Points",
                 To::Setting("points", ZIGZAG_POINTS),
+                Number,
+                Absent,
+            ),
+        ],
+        parts: &[],
+        switch: None,
+    },
+    Kind {
+        match_name: "ADBE Vector Filter - PB",
+        item: "bloat",
+        table: &SHAPES,
+        rows: &[
+            row(
+                "ADBE Vector PuckerBloat Amount",
+                To::Prop("amount"),
+                Percent,
+                Absent,
+            ),
+            row(
+                BLOAT_CENTER,
+                To::Setting("center", BLOAT_CENTERS),
                 Number,
                 Absent,
             ),
@@ -3631,7 +3673,12 @@ pub(super) static KINDS: &[Kind] = &[
             row("ADBE Text Rotation X", To::Prop("rotate-x"), Number, Absent),
             row("ADBE Text Rotation Y", To::Prop("rotate-y"), Number, Absent),
             row("ADBE Text Skew", To::Prop("skew"), Number, Absent),
-            row("ADBE Text Skew Axis", To::Prop("skew-axis"), Number, Absent),
+            row(
+                "ADBE Text Skew Axis",
+                To::Prop("skew-axis"),
+                Times(-1.0),
+                Absent,
+            ),
             row("ADBE Text Blur", To::Prop("blur"), Point, Absent),
             row("ADBE Text Opacity", To::Prop("opacity"), Percent, Absent),
             row("ADBE Text Fill Color", To::Prop("fill"), Color, Absent),
@@ -3702,6 +3749,9 @@ pub(super) static KINDS: &[Kind] = &[
                 Number,
                 Absent,
             ),
+            row(own_text::STAGGER, To::Prop("stagger"), Number, Absent),
+            row(own_text::TURNS, To::Setting("order", TURNS), Number, Absent),
+            row(own_text::ABOUT, To::Setting("about", ABOUT), Number, Absent),
         ],
         parts: &[
             ("ADBE Text Selectors", Part::Items),
@@ -8012,17 +8062,17 @@ pub(super) static KINDS: &[Kind] = &[
                 Number,
                 Absent,
             ),
-            row("ADBE Grid-0001", To::Prop("anchor"), Point, Parameter),
+            row("ADBE Grid-0001", To::Prop("anchor"), PixelMiddle, Parameter),
             row(
                 "ADBE Grid-0002",
                 To::Setting("size", GRID_SIZES),
                 Number,
                 Absent,
             ),
-            row("ADBE Grid-0003", To::Prop("corner"), Point, Parameter),
+            row("ADBE Grid-0003", To::Prop("corner"), PixelMiddle, Parameter),
             row("ADBE Grid-0004", To::Prop("width"), Number, Parameter),
             row("ADBE Grid-0005", To::Prop("height"), Number, Parameter),
-            row("ADBE Grid-0006", To::Prop("border"), Number, Parameter),
+            row("ADBE Grid-0006", To::Prop("border"), Less(1.0), Parameter),
             row(
                 "ADBE Grid-0007",
                 To::Ignore("a group of parameters"),
@@ -9539,13 +9589,43 @@ pub(super) static KINDS: &[Kind] = &[
             ),
             row(
                 "ADBE Gaussian Blur 2-0003",
-                To::Setting("edges", EDGES),
+                To::Setting("edges", BLUR_EDGES),
                 Number,
                 Absent,
             ),
             row(
                 "ADBE Force CPU GPU",
                 To::Ignore("where the original renders it"),
+                Number,
+                Absent,
+            ),
+        ],
+        parts: &[],
+        switch: None,
+    },
+    // The blur of a web player, which averages light: the match name is
+    // ours, for no effect of a layered project does.
+    Kind {
+        match_name: "LightBlur",
+        item: "gaussian-blur",
+        table: &EFFECTS,
+        rows: &[
+            row("LightBlur-0001", To::Prop("blurriness"), Number, Parameter),
+            row(
+                "LightBlur-0002",
+                To::Setting("dimensions", DIMENSIONS),
+                Number,
+                Absent,
+            ),
+            row(
+                "LightBlur-0003",
+                To::Setting("edges", EDGES),
+                Number,
+                Absent,
+            ),
+            row(
+                "LightBlur-Space",
+                To::Setting("space", BLUR_SPACES),
                 Number,
                 Absent,
             ),
@@ -11410,6 +11490,17 @@ const RANGE_ORDERS: &[(i64, &str)] = &[(0, "first"), (1, "random")];
 /// A text animator's `char-align` by the project's code, in the order its
 /// menu lists them: left (or top), center, right (or bottom), and adjust
 /// kerning.
+const TURNS: &[(i64, &str)] = &[
+    (0, "first"),
+    (1, "last"),
+    (2, "center"),
+    (3, "edges"),
+    (4, "drawn"),
+    (5, "scattered"),
+];
+
+const ABOUT: &[(i64, &str)] = &[(0, "own"), (1, "word"), (2, "line")];
+
 const CHARACTER_ALIGNMENTS: &[(i64, &str)] =
     &[(1, "left"), (2, "center"), (3, "right"), (4, "kerning")];
 
