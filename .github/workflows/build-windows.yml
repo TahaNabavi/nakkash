@@ -1,5 +1,5 @@
 
-name: Build Nakkash for Windows
+name: Build Nakkash - Windows x64
 
 on:
   workflow_dispatch:
@@ -7,28 +7,111 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: windows-build
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Build Windows x64
     runs-on: windows-latest
+    timeout-minutes: 90
+
+    env:
+      CARGO_TERM_COLOR: always
 
     steps:
-      - name: Checkout
+      # 1. Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+      # 2. Install the exact Rust version used by Nakkash
+      - name: Install Rust 1.92
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.92.0
+          target: x86_64-pc-windows-msvc
 
+      # 3. Cache dependencies
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\.cargo\registry
+            ~\.cargo\git
+            target
+          key: windows-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            windows-cargo-
+
+      # 4. Check toolchain
+      - name: Check Rust
+        run: |
+          rustc --version
+          cargo --version
+          rustup target list --installed
+
+      # 5. Build CLI
       - name: Build Nakkash
-        run: cargo build --release --locked -p nakkash-cli
+        run: |
+          cargo build --release --locked `
+            --package nakkash-cli `
+            --target x86_64-pc-windows-msvc
 
-      - name: Verify executable
+      # 6. Verify executable
+      - name: Smoke test
         shell: pwsh
         run: |
-          .\target\release\nakkash.exe --version
+          $exe = "target/x86_64-pc-windows-msvc/release/nakkash.exe"
 
-      - name: Upload Windows binary
+          if (!(Test-Path $exe)) {
+            throw "nakkash.exe was not generated"
+          }
+
+          & $exe --version
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Version check failed"
+          }
+
+          & $exe --help | Out-Null
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Help check failed"
+          }
+
+      # 7. Prepare portable package
+      - name: Package release
+        shell: pwsh
+        run: |
+          $source = "target/x86_64-pc-windows-msvc/release/nakkash.exe"
+          $folder = "dist/nakkash-windows-x64"
+
+          New-Item -ItemType Directory -Force -Path $folder | Out-Null
+
+          Copy-Item $source "$folder/nakkash.exe"
+
+          Copy-Item README.md $folder
+          Copy-Item LICENSE-APACHE $folder
+          Copy-Item LICENSE-MIT $folder
+          Copy-Item THIRD_PARTY_LICENSES.txt $folder
+
+          New-Item -ItemType Directory -Force `
+            -Path "$folder/examples" | Out-Null
+
+          Copy-Item examples/launch.json "$folder/examples/"
+
+          Compress-Archive `
+            -Path "$folder/*" `
+            -DestinationPath "dist/nakkash-windows-x64.zip" `
+            -CompressionLevel Optimal `
+            -Force
+
+      # 8. Upload artifact
+      - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
           name: nakkash-windows-x64
-          path: target/release/nakkash.exe
+          path: dist/nakkash-windows-x64.zip
           if-no-files-found: error
+          retention-days: 14
